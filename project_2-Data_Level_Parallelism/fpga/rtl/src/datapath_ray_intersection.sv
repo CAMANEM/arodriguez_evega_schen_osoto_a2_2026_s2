@@ -29,6 +29,15 @@ module datapath_ray_intersection (
     logic signed [127:0] four_ac;
     logic signed [127:0] delta_full;
 
+    function automatic signed [63:0] sat64(input signed [127:0] value);
+        if (value > 128'sd9223372036854775807)
+            sat64 = 64'h7fffffffffffffff;
+        else if (value < -128'sd9223372036854775808)
+            sat64 = 64'h8000000000000000;
+        else
+            sat64 = value[63:0];
+    endfunction
+
     always_comb begin
         ocx = $signed(ray_ox) - $signed(scene_cx);
         ocy = $signed(ray_oy) - $signed(scene_cy);
@@ -59,7 +68,7 @@ module datapath_ray_intersection (
         end else begin
             result_valid <= input_valid;
             if (input_valid) begin
-                discriminant <= delta_full[63:0];
+                discriminant <= sat64(delta_full);
                 // For a > 0 and delta >= 0, t_near > 0 iff b < 0 and c > 0.
                 hit <= (a_q16_16 > 0) &&
                        (delta_full >= 0) &&
