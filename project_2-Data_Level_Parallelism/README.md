@@ -182,3 +182,69 @@ Los comandos de 200 ejecuciones guardan los últimos frames como
 `results/sequential_benchmark.csv`, `results/simd_benchmark.csv` y
 `results/summary_benchmark.csv`.
 
+## CUDA: compilación, escalabilidad y perfilado
+
+En Linux con CUDA Toolkit, configura el target para la GTX 1050 (compute
+capability 6.1) y ejecuta la prueba en hardware real:
+
+```bash
+cmake -S . -B build-cuda -DCMAKE_BUILD_TYPE=Release \
+    -DDLP_ENABLE_CUDA=ON -DDLP_CUDA_ARCHITECTURE=61
+cmake --build build-cuda --parallel
+ctest --test-dir build-cuda --output-on-failure -R cuda_correctness
+```
+
+La prueba compara colores exactamente contra el baseline en 17x19, 31x33,
+16x16 y 1x1. Los bloques CUDA se mantienen en 16x16, con descarte de hilos
+fuera de los límites. `--model cuda` ejecuta solo CUDA y `--model all` incluye
+secuencial, SIMD y CUDA, compara sus frames y calcula el speedup contra el
+promedio secuencial.
+
+Cada CSV de benchmark contiene modelo, rayos, ancho, alto, warmups, repeticiones
+y tiempos end-to-end por ejecución. CUDA genera además `cuda_phases.csv` con
+tiempos por eventos CUDA para H2D, kernel y D2H, bytes de cada transferencia y
+su tasa efectiva en GB/s. El wall time incluye la llamada completa al renderer
+(reservas, copias, lanzamiento/sincronización y conversión de salida); las
+fases CUDA solo miden las copias indicadas y el kernel. La copia H2D corresponde
+a la escena, mientras que cámara y parámetros escalares se pasan como
+argumentos del kernel. La tasa H2D de esta escena pequeña está dominada por el
+costo fijo de transferencia y no debe interpretarse como el ancho de banda
+máximo de PCIe.
+
+El barrido predeterminado ejecuta 256², 512², 1024² y 2048² píxeles, con 10
+warmups descartados y 200 repeticiones medidas por tamaño:
+
+```bash
+bash scripts/run_cuda_sweep.sh
+```
+
+Se pueden indicar ejecutable, carpeta de resultados, repeticiones y warmups:
+
+```bash
+bash scripts/run_cuda_sweep.sh build-cuda/ray_tracing/rt_benchmark \
+    results/cuda_sweep 200 10
+```
+
+Cada resolución guarda CSVs de los tres modelos, `summary_benchmark.csv` y
+`cuda_phases.csv` en su propio directorio. Se captura el modelo de GPU y la
+versión del driver/toolkit en `hardware.txt`.
+El análisis reproducible de la corrida archivada está en
+[`results/cuda_sweep/analysis.md`](results/cuda_sweep/analysis.md); úsalo como
+fuente de resultados al redactar la sección de validación del paper.
+
+Para capturar un frame con Nsight Systems y una ejecución de kernel con Nsight
+Compute:
+
+```bash
+bash scripts/profile_cuda.sh build-cuda/ray_tracing/rt_benchmark \
+    results/cuda_profile all
+```
+
+El script genera reportes `.nsys-rep` y `.ncu-rep` donde las herramientas estén
+instaladas. Nsight Compute solicita las secciones `LaunchStats`, `Occupancy` y
+`MemoryWorkloadAnalysis`; sus reportes permiten analizar registros, memoria
+compartida, ocupación y tráfico de memoria sin inferir resultados que la
+herramienta no haya medido. Para usar una sola herramienta, reemplaza `all` por
+`systems` o `compute`. Si un profiler no está instalado o no coincide con el
+toolkit, el script lo informa y no simula datos.
+

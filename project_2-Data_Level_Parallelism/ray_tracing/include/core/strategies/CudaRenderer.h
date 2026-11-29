@@ -3,8 +3,20 @@
 #include "config/raytracing_config.hpp"
 #include "core/strategies/IRenderer.h"
 
+#include <cstddef>
 #include <string>
 #include <vector>
+
+/**
+ * @brief Tiempos y bytes transferidos por las fases medidas de un frame CUDA.
+ */
+struct CudaRenderTimings {
+    double h2d_ms = 0.0;
+    double kernel_ms = 0.0;
+    double d2h_ms = 0.0;
+    std::size_t h2d_bytes = 0;
+    std::size_t d2h_bytes = 0;
+};
 
 /**
  * @brief Renderer CUDA que asigna un hilo a cada píxel de la imagen.
@@ -23,6 +35,12 @@ public:
     std::vector<Vector3> render_frame() override;
 
     /**
+     * @brief Obtiene las métricas de fases del último frame renderizado.
+     * @return Tiempos CUDA y bytes transferidos en H2D, kernel y D2H.
+     */
+    const CudaRenderTimings& last_timings() const { return last_timings_; }
+
+    /**
      * @brief Obtiene el identificador de esta estrategia.
      * @return El nombre "cuda".
      */
@@ -36,4 +54,5 @@ public:
 
 private:
     Vector2 camera_pos_ = constants::CAMERA_ORIGIN;
+    CudaRenderTimings last_timings_;
 };
