@@ -10,6 +10,8 @@ module ray_tracing_accel (
     logic [63:0] cycle_count;
     logic ray_result_valid;
     logic signed [63:0] ray_discriminant;
+    logic signed [31:0] ray_t_near;
+    logic ray_arithmetic_error;
     logic control_exec_start;
     logic signed [31:0] jtag_ray_ox;
     logic signed [31:0] jtag_ray_oy;
@@ -27,6 +29,8 @@ module ray_tracing_accel (
         .done(done),
         .hit(hit),
         .discriminant(ray_discriminant),
+        .t_near(ray_t_near),
+        .arithmetic_error(ray_arithmetic_error),
         .cycle_count(cycle_count),
         .ray_ox(jtag_ray_ox),
         .ray_oy(jtag_ray_oy),
@@ -62,7 +66,9 @@ module ray_tracing_accel (
         .scene_r2(jtag_scene_r2),
         .result_valid(ray_result_valid),
         .hit(hit),
-        .discriminant(ray_discriminant)
+        .discriminant(ray_discriminant),
+        .t_near(ray_t_near),
+        .arithmetic_error(ray_arithmetic_error)
     );
 
     always_ff @(posedge clk_50mhz or negedge reset_n) begin

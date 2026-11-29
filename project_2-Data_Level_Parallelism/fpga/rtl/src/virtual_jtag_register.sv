@@ -5,6 +5,8 @@ module virtual_jtag_register (
     input  logic                    done,
     input  logic                    hit,
     input  logic signed [63:0]      discriminant,
+    input  logic signed [31:0]      t_near,
+    input  logic                    arithmetic_error,
     input  logic        [63:0]      cycle_count,
     output logic signed [31:0]      ray_ox,
     output logic signed [31:0]      ray_oy,
@@ -35,6 +37,7 @@ module virtual_jtag_register (
     localparam logic [3:0] REG_DISCRIMINANT_HI = 4'd9;
     localparam logic [3:0] REG_CYCLES_LO    = 4'd10;
     localparam logic [3:0] REG_CYCLES_HI    = 4'd11;
+    localparam logic [3:0] REG_T_NEAR       = 4'd12;
 
     wire [2:0] ir_in;
     wire tck;
@@ -80,12 +83,13 @@ module virtual_jtag_register (
             REG_SCENE_CY:        read_data_system = scene_cy;
             REG_SCENE_R2:        read_data_system = scene_r2;
             REG_STATUS:          read_data_system = {
-                28'd0, protocol_error, hit, done_sticky, busy
+                27'd0, arithmetic_error, protocol_error, hit, done_sticky, busy
             };
             REG_DISCRIMINANT_LO: read_data_system = discriminant[31:0];
             REG_DISCRIMINANT_HI: read_data_system = discriminant[63:32];
             REG_CYCLES_LO:       read_data_system = cycle_count[31:0];
             REG_CYCLES_HI:       read_data_system = cycle_count[63:32];
+            REG_T_NEAR:          read_data_system = t_near;
             default:             read_data_system = 32'd0;
         endcase
     end
@@ -151,7 +155,7 @@ module virtual_jtag_register (
             if (request_sync_2 != acknowledge_toggle) begin
                 if (command_is_read) begin
                     readback_system <= read_data_system;
-                    if (command_address > REG_CYCLES_HI)
+                    if (command_address > REG_T_NEAR)
                         protocol_error <= 1'b1;
                 end else if (busy && command_address <= REG_SCENE_R2) begin
                     protocol_error <= 1'b1;

@@ -98,7 +98,9 @@ proc read_register {address} {
     return [expr 0x$value_hex]
 }
 
-proc run_and_check_case {case_name expected_hit expected_disc_hi expected_disc_lo} {
+proc run_and_check_case {
+    case_name expected_hit expected_t expected_disc_hi expected_disc_lo
+} {
     write_register 7 6
     write_register 7 1
 
@@ -107,6 +109,10 @@ proc run_and_check_case {case_name expected_hit expected_disc_hi expected_disc_l
         set status [read_register 7]
         if {$status & 8} {
             error [format "%s: FPGA reported protocol error (status 0x%08X)." \
+                $case_name $status]
+        }
+        if {$status & 16} {
+            error [format "%s: FPGA reported arithmetic error (status 0x%08X)." \
                 $case_name $status]
         }
         if {(($status & 2) != 0) && (($status & 1) == 0)} {
@@ -133,8 +139,14 @@ proc run_and_check_case {case_name expected_hit expected_disc_hi expected_disc_l
             $discriminant_hi $discriminant_lo]
     }
 
-    puts [format "PASS: %s hit=%d discriminant=0x%08X%08X" \
-        $case_name $actual_hit $discriminant_hi $discriminant_lo]
+    set actual_t [read_register 12]
+    if {$actual_t != $expected_t} {
+        error [format "%s: expected t_near Q16.16=%d, got %d." \
+            $case_name $expected_t $actual_t]
+    }
+
+    puts [format "PASS: %s hit=%d t_near_q16_16=%d discriminant=0x%08X%08X" \
+        $case_name $actual_hit $actual_t $discriminant_hi $discriminant_lo]
 }
 
 set input_registers {
@@ -153,26 +165,42 @@ foreach {address value} $input_registers {
     set expected [expr {$value & 0xFFFFFFFF}]
     if {$readback != $expected} {
         set status [read_register 7]
-        error [format "Register %d mismatch: expected 0x%08X, got 0x%08X; accelerator status=0x%08X (busy=bit0, done=bit1, hit=bit2, protocol_error=bit3)" \
+        error [format "Register %d mismatch: expected 0x%08X, got 0x%08X; accelerator status=0x%08X (busy=bit0, done=bit1, hit=bit2, protocol_error=bit3, arithmetic_error=bit4)" \
             $address $expected $readback $status]
     }
 }
 
-run_and_check_case "forward hit" 1 4 0
+run_and_check_case "forward hit" 1 65536 4 0
+
+write_register 0 -655360000
+write_register 2 655360000
+run_and_check_case "wide products, non-unit stress" \
+    1 65529 0x17D78400 0
 
 write_register 0 131072
-run_and_check_case "ray pointing away" 0 4 0
+write_register 2 65536
+run_and_check_case "ray pointing away" 0 0 4 0
 
 write_register 0 0
-run_and_check_case "origin inside circle" 0 4 0
+run_and_check_case "origin inside circle" 0 0 4 0
 
 write_register 0 -131072
 write_register 1 65536
-run_and_check_case "tangent" 1 0 0
+run_and_check_case "tangent" 1 131072 0 0
 
 write_register 0 -65536
 write_register 1 0
-run_and_check_case "near root exactly zero" 0 4 0
+run_and_check_case "near root exactly zero" 0 0 4 0
+
+write_register 0 -131072
+write_register 1 131072
+run_and_check_case "line misses circle" 0 0 4294967284 0
+
+write_register 0 -131072
+write_register 1 0
+write_register 2 0
+write_register 3 0
+run_and_check_case "zero direction" 0 0 0 0
 
 device_unlock
 close_device
