@@ -13,6 +13,16 @@ module virtual_jtag_register (
     output logic signed [31:0]      scene_cx,
     output logic signed [31:0]      scene_cy,
     output logic signed [31:0]      scene_r2,
+    output logic signed [31:0]      ray_ox_buffer [0:3],
+    output logic signed [31:0]      ray_oy_buffer [0:3],
+    output logic signed [31:0]      ray_dx_buffer [0:3],
+    output logic signed [31:0]      ray_dy_buffer [0:3],
+    output logic signed [31:0]      scene_cx_buffer [0:2],
+    output logic signed [31:0]      scene_cy_buffer [0:2],
+    output logic signed [31:0]      scene_r2_buffer [0:2],
+    output logic        [7:0]      batch_size,
+    input  logic        [3:0]      batch_hit,
+    input  logic signed [63:0]      batch_discriminant [0:3],
     output logic                    jtag_start
 );
 
@@ -36,6 +46,18 @@ module virtual_jtag_register (
     localparam logic [3:0] REG_CYCLES_LO    = 4'd10;
     localparam logic [3:0] REG_CYCLES_HI    = 4'd11;
 
+    localparam logic [7:0] REG_BATCH_SIZE    = 8'd12;
+    localparam logic [7:0] REG_RAY_OX_0      = 8'd13;
+    localparam logic [7:0] REG_RAY_OY_0      = 8'd17;
+    localparam logic [7:0] REG_RAY_DX_0      = 8'd21;
+    localparam logic [7:0] REG_RAY_DY_0      = 8'd25;
+    localparam logic [7:0] REG_SCENE_CX_0    = 8'd29;
+    localparam logic [7:0] REG_SCENE_CY_0    = 8'd32;
+    localparam logic [7:0] REG_SCENE_R2_0    = 8'd35;
+    localparam logic [7:0] REG_BATCH_HIT     = 8'd38;
+    localparam logic [7:0] REG_BATCH_DISC_LO_0 = 8'd39;
+    localparam logic [7:0] REG_BATCH_DISC_HI_0 = 8'd43;
+
     wire [2:0] ir_in;
     wire tck;
     wire tdi;
@@ -45,8 +67,8 @@ module virtual_jtag_register (
     wire update_dr;
 
     logic [31:0] shift_register;
-    logic [36:0] mailbox_command;
-    logic [3:0] selected_address_tck;
+    logic [40:0] mailbox_command;
+    logic [7:0] selected_address_tck;
     logic request_toggle;
     logic request_sync_1;
     logic request_sync_2;
@@ -60,12 +82,13 @@ module virtual_jtag_register (
     logic [1:0] sys_reset_sync;
     logic [1:0] tck_reset_sync;
     logic [31:0] read_data_system;
+    integer ri;
 
     wire sys_reset_n = sys_reset_sync[1];
     wire tck_reset_n = tck_reset_sync[1];
     wire mailbox_ready = acknowledge_sync_2 == request_toggle;
-    wire command_is_read = mailbox_command[36];
-    wire [3:0] command_address = mailbox_command[35:32];
+    wire command_is_read = mailbox_command[40];
+    wire [7:0] command_address = mailbox_command[39:32];
     wire [31:0] command_value = mailbox_command[31:0];
 
     assign tdo = shift_register[0];
@@ -86,7 +109,29 @@ module virtual_jtag_register (
             REG_DISCRIMINANT_HI: read_data_system = discriminant[63:32];
             REG_CYCLES_LO:       read_data_system = cycle_count[31:0];
             REG_CYCLES_HI:       read_data_system = cycle_count[63:32];
-            default:             read_data_system = 32'd0;
+            REG_BATCH_SIZE:      read_data_system = {24'd0, batch_size};
+            REG_BATCH_HIT:       read_data_system = {28'd0, batch_hit};
+            default: begin
+                read_data_system = 32'd0;
+                if (command_address >= REG_RAY_OX_0 && command_address < REG_RAY_OX_0 + 8'd4)
+                    read_data_system = ray_ox_buffer[command_address - REG_RAY_OX_0];
+                else if (command_address >= REG_RAY_OY_0 && command_address < REG_RAY_OY_0 + 8'd4)
+                    read_data_system = ray_oy_buffer[command_address - REG_RAY_OY_0];
+                else if (command_address >= REG_RAY_DX_0 && command_address < REG_RAY_DX_0 + 8'd4)
+                    read_data_system = ray_dx_buffer[command_address - REG_RAY_DX_0];
+                else if (command_address >= REG_RAY_DY_0 && command_address < REG_RAY_DY_0 + 8'd4)
+                    read_data_system = ray_dy_buffer[command_address - REG_RAY_DY_0];
+                else if (command_address >= REG_SCENE_CX_0 && command_address < REG_SCENE_CX_0 + 8'd3)
+                    read_data_system = scene_cx_buffer[command_address - REG_SCENE_CX_0];
+                else if (command_address >= REG_SCENE_CY_0 && command_address < REG_SCENE_CY_0 + 8'd3)
+                    read_data_system = scene_cy_buffer[command_address - REG_SCENE_CY_0];
+                else if (command_address >= REG_SCENE_R2_0 && command_address < REG_SCENE_R2_0 + 8'd3)
+                    read_data_system = scene_r2_buffer[command_address - REG_SCENE_R2_0];
+                else if (command_address >= REG_BATCH_DISC_LO_0 && command_address < REG_BATCH_DISC_LO_0 + 8'd4)
+                    read_data_system = batch_discriminant[command_address - REG_BATCH_DISC_LO_0][31:0];
+                else if (command_address >= REG_BATCH_DISC_HI_0 && command_address < REG_BATCH_DISC_HI_0 + 8'd4)
+                    read_data_system = batch_discriminant[command_address - REG_BATCH_DISC_HI_0][63:32];
+            end
         endcase
     end
 
@@ -134,9 +179,25 @@ module virtual_jtag_register (
             ray_oy             <= 32'sd0;
             ray_dx             <= 32'sd0;
             ray_dy             <= 32'sd0;
-            scene_cx           <= 32'sd0;
+            scene_cx           <= -32'sd196608;
             scene_cy           <= 32'sd0;
-            scene_r2           <= 32'sd0;
+            scene_r2           <= 32'sd47368;
+            batch_size         <= 8'd1;
+            for (ri = 0; ri < 4; ri = ri + 1) begin
+                ray_ox_buffer[ri] <= 32'sd0;
+                ray_oy_buffer[ri] <= 32'sd0;
+                ray_dx_buffer[ri] <= 32'sd0;
+                ray_dy_buffer[ri] <= 32'sd0;
+            end
+            scene_cx_buffer[0] <= -32'sd196608;
+            scene_cy_buffer[0] <= 32'sd0;
+            scene_r2_buffer[0] <= 32'sd47368;
+            scene_cx_buffer[1] <= 32'sd0;
+            scene_cy_buffer[1] <= 32'sd0;
+            scene_r2_buffer[1] <= 32'sd119430;
+            scene_cx_buffer[2] <= 32'sd196608;
+            scene_cy_buffer[2] <= 32'sd0;
+            scene_r2_buffer[2] <= 32'sd27689;
             jtag_start         <= 1'b0;
             done_sticky        <= 1'b0;
             protocol_error     <= 1'b0;
@@ -151,19 +212,41 @@ module virtual_jtag_register (
             if (request_sync_2 != acknowledge_toggle) begin
                 if (command_is_read) begin
                     readback_system <= read_data_system;
-                    if (command_address > REG_CYCLES_HI)
+                    if (command_address > 8'd46)
                         protocol_error <= 1'b1;
-                end else if (busy && command_address <= REG_SCENE_R2) begin
+                end else if (busy && command_address <= 8'd46) begin
                     protocol_error <= 1'b1;
                 end else begin
                     case (command_address)
-                        REG_RAY_OX:   ray_ox   <= $signed(command_value);
-                        REG_RAY_OY:   ray_oy   <= $signed(command_value);
-                        REG_RAY_DX:   ray_dx   <= $signed(command_value);
-                        REG_RAY_DY:   ray_dy   <= $signed(command_value);
-                        REG_SCENE_CX: scene_cx <= $signed(command_value);
-                        REG_SCENE_CY: scene_cy <= $signed(command_value);
-                        REG_SCENE_R2: scene_r2 <= $signed(command_value);
+                        REG_RAY_OX: begin
+                            ray_ox <= $signed(command_value);
+                            ray_ox_buffer[0] <= $signed(command_value);
+                        end
+                        REG_RAY_OY: begin
+                            ray_oy <= $signed(command_value);
+                            ray_oy_buffer[0] <= $signed(command_value);
+                        end
+                        REG_RAY_DX: begin
+                            ray_dx <= $signed(command_value);
+                            ray_dx_buffer[0] <= $signed(command_value);
+                        end
+                        REG_RAY_DY: begin
+                            ray_dy <= $signed(command_value);
+                            ray_dy_buffer[0] <= $signed(command_value);
+                        end
+                        REG_SCENE_CX: begin
+                            scene_cx <= $signed(command_value);
+                            scene_cx_buffer[0] <= $signed(command_value);
+                        end
+                        REG_SCENE_CY: begin
+                            scene_cy <= $signed(command_value);
+                            scene_cy_buffer[0] <= $signed(command_value);
+                        end
+                        REG_SCENE_R2: begin
+                            scene_r2 <= $signed(command_value);
+                            scene_r2_buffer[0] <= $signed(command_value);
+                        end
+                        REG_BATCH_SIZE: batch_size <= (command_value[7:0] > 8'd4) ? 8'd4 : command_value[7:0];
                         REG_CONTROL: begin
                             if (command_value[2])
                                 protocol_error <= 1'b0;
@@ -178,7 +261,30 @@ module virtual_jtag_register (
                                 end
                             end
                         end
-                        default: protocol_error <= 1'b1;
+                        default: begin
+                            if (command_address >= REG_RAY_OX_0 && command_address < REG_RAY_OX_0 + 8'd4) begin
+                                ray_ox_buffer[command_address - REG_RAY_OX_0] <= $signed(command_value);
+                                if (command_address == REG_RAY_OX_0) ray_ox <= $signed(command_value);
+                            end else if (command_address >= REG_RAY_OY_0 && command_address < REG_RAY_OY_0 + 8'd4) begin
+                                ray_oy_buffer[command_address - REG_RAY_OY_0] <= $signed(command_value);
+                                if (command_address == REG_RAY_OY_0) ray_oy <= $signed(command_value);
+                            end else if (command_address >= REG_RAY_DX_0 && command_address < REG_RAY_DX_0 + 8'd4) begin
+                                ray_dx_buffer[command_address - REG_RAY_DX_0] <= $signed(command_value);
+                                if (command_address == REG_RAY_DX_0) ray_dx <= $signed(command_value);
+                            end else if (command_address >= REG_RAY_DY_0 && command_address < REG_RAY_DY_0 + 8'd4) begin
+                                ray_dy_buffer[command_address - REG_RAY_DY_0] <= $signed(command_value);
+                                if (command_address == REG_RAY_DY_0) ray_dy <= $signed(command_value);
+                            end else if (command_address >= REG_SCENE_CX_0 && command_address < REG_SCENE_CX_0 + 8'd3) begin
+                                scene_cx_buffer[command_address - REG_SCENE_CX_0] <= $signed(command_value);
+                                if (command_address == REG_SCENE_CX_0) scene_cx <= $signed(command_value);
+                            end else if (command_address >= REG_SCENE_CY_0 && command_address < REG_SCENE_CY_0 + 8'd3) begin
+                                scene_cy_buffer[command_address - REG_SCENE_CY_0] <= $signed(command_value);
+                                if (command_address == REG_SCENE_CY_0) scene_cy <= $signed(command_value);
+                            end else if (command_address >= REG_SCENE_R2_0 && command_address < REG_SCENE_R2_0 + 8'd3) begin
+                                scene_r2_buffer[command_address - REG_SCENE_R2_0] <= $signed(command_value);
+                                if (command_address == REG_SCENE_R2_0) scene_r2 <= $signed(command_value);
+                            end else protocol_error <= 1'b1;
+                        end
                     endcase
                 end
                 acknowledge_toggle <= request_sync_2;
@@ -189,8 +295,8 @@ module virtual_jtag_register (
     always_ff @(posedge tck or negedge tck_reset_n) begin
         if (!tck_reset_n) begin
             shift_register        <= 32'd0;
-            mailbox_command       <= 37'd0;
-            selected_address_tck  <= 4'd0;
+            mailbox_command       <= 41'd0;
+            selected_address_tck  <= 8'd0;
             request_toggle        <= 1'b0;
             acknowledge_sync_1    <= 1'b0;
             acknowledge_sync_2    <= 1'b0;
@@ -213,7 +319,7 @@ module virtual_jtag_register (
             end else if (update_dr) begin
                 case (ir_in)
                     IR_SET_ADDRESS: begin
-                        selected_address_tck <= shift_register[3:0];
+                        selected_address_tck <= shift_register[7:0];
                     end
                     IR_WRITE: begin
                         if (mailbox_ready) begin

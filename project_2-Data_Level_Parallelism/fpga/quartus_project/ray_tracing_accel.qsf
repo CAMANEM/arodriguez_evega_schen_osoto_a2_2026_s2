@@ -56,7 +56,9 @@ set_global_assignment -name POWER_PRESET_COOLING_SOLUTION "23 MM HEAT SINK WITH 
 set_global_assignment -name POWER_BOARD_THERMAL_MODEL "NONE (CONSERVATIVE)"
 set_global_assignment -name SYSTEMVERILOG_FILE ../rtl/src/virtual_jtag_register.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../rtl/src/control_unit.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../rtl/src/batch_datapath_ray_intersection.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../sim/tb_datapath_ray_intersection.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../sim/tb_batch_datapath_ray_intersection.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../rtl/src/datapath_ray_intersection.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../rtl/top/ray_tracing_accel.sv
 set_location_assignment PIN_AF14 -to clk_50mhz
