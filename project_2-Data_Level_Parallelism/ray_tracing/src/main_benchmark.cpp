@@ -48,7 +48,7 @@ static int parse_positive_int(const std::string& val, const char* opt) {
 /** @brief Escribe un CSV con una fila por ejecución más la fila de resumen. */
 static void write_csv(const std::string& path,
                       const std::string& model,
-                      int rays, int warmup,
+                      int rays, int width, int height, int warmups,
                       const std::vector<double>& times,
                       const dlp::RunStats& stats) {
     const std::filesystem::path out(path);
@@ -59,24 +59,62 @@ static void write_csv(const std::string& path,
     if (!f) throw std::runtime_error("could not open CSV: " + path);
     f << std::setprecision(12);
 
-    f << "model,rays,warmup,run,wall_time_s\n";
+    f << "model,rays,width,height,warmups,repetitions,run,wall_time_s\n";
     for (int i = 0; i < static_cast<int>(times.size()); ++i)
-        f << model << ',' << rays << ',' << warmup << ',' << (i + 1) << ',' << times[i] << '\n';
+        f << model << ',' << rays << ',' << width << ',' << height << ','
+          << warmups << ',' << stats.runs << ',' << (i + 1) << ',' << times[i] << '\n';
 
     f << "\n# summary\n";
-    f << "model,rays,runs,warmup,mean_s,stddev_s,min_s,max_s,speedup,efficiency\n";
+    f << "model,rays,width,height,repetitions,warmups,mean_s,stddev_s,min_s,max_s,speedup,efficiency\n";
     // Para el baseline, speedup y efficiency son siempre 1.0
-    f << model << ',' << rays << ',' << stats.runs << ',' << warmup << ','
+    f << model << ',' << rays << ',' << width << ',' << height << ','
+      << stats.runs << ',' << warmups << ','
       << stats.mean_s << ',' << stats.stddev_s << ','
       << stats.min_s  << ',' << stats.max_s    << ','
       << stats.speedup(stats.mean_s) << ','
       << stats.efficiency(stats.mean_s, 1) << '\n';
 }
 
+#ifdef DLP_ENABLE_CUDA
+/** @brief Escribe una muestra por repetición para las fases medidas con eventos CUDA. */
+static void write_cuda_phase_csv(
+    const std::string& path,
+    int rays, int width, int height, int warmups,
+    const std::vector<double>& wall_times,
+    const std::vector<CudaRenderTimings>& timings) {
+    const std::filesystem::path out(path);
+    if (out.has_parent_path())
+        std::filesystem::create_directories(out.parent_path());
+
+    std::ofstream file(path);
+    if (!file)
+        throw std::runtime_error("could not open CUDA phase CSV: " + path);
+    file << std::setprecision(12)
+         << "model,rays,width,height,warmups,repetitions,run,wall_time_s,"
+            "h2d_ms,kernel_ms,d2h_ms,h2d_bytes,d2h_bytes,"
+            "h2d_bandwidth_gbs,d2h_bandwidth_gbs\n";
+    for (std::size_t index = 0; index < timings.size(); ++index) {
+        const CudaRenderTimings& timing = timings[index];
+        const double h2d_bandwidth = timing.h2d_ms > 0.0
+            ? static_cast<double>(timing.h2d_bytes) / (timing.h2d_ms * 1.0e6)
+            : 0.0;
+        const double d2h_bandwidth = timing.d2h_ms > 0.0
+            ? static_cast<double>(timing.d2h_bytes) / (timing.d2h_ms * 1.0e6)
+            : 0.0;
+        file << "cuda," << rays << ',' << width << ',' << height << ','
+             << warmups << ',' << timings.size() << ',' << (index + 1) << ','
+             << wall_times[index] << ',' << timing.h2d_ms << ','
+             << timing.kernel_ms << ',' << timing.d2h_ms << ','
+             << timing.h2d_bytes << ',' << timing.d2h_bytes << ','
+             << h2d_bandwidth << ',' << d2h_bandwidth << '\n';
+    }
+}
+#endif
+
 static void write_comparison_summary_csv(
     const std::string& path,
     int rays,
-    int warmup,
+    int width, int height, int warmups,
     const std::vector<std::pair<std::string, dlp::RunStats>>& summaries) {
     const auto baseline = std::find_if(
         summaries.begin(), summaries.end(),
@@ -97,7 +135,7 @@ static void write_comparison_summary_csv(
     std::ofstream f(path);
     if (!f) throw std::runtime_error("could not open summary CSV: " + path);
     f << std::setprecision(12);
-    f << "model,role,rays,runs,warmup,mean_s,stddev_s,min_s,max_s,"
+    f << "model,role,rays,width,height,repetitions,warmups,mean_s,stddev_s,min_s,max_s,"
          "speedup_vs_sequential,improvement_percent_vs_sequential\n";
 
     for (const auto& summary : summaries) {
@@ -106,7 +144,7 @@ static void write_comparison_summary_csv(
         const double speedup = is_baseline ? 1.0 : baseline->second.mean_s / stats.mean_s;
         const double improvement_percent = (speedup - 1.0) * 100.0;
         f << summary.first << ',' << (is_baseline ? "baseline" : "experiment") << ','
-          << rays << ',' << stats.runs << ',' << warmup << ','
+                    << rays << ',' << width << ',' << height << ',' << stats.runs << ',' << warmups << ','
           << stats.mean_s << ',' << stats.stddev_s << ','
           << stats.min_s << ',' << stats.max_s << ','
           << speedup << ',' << improvement_percent << '\n';
@@ -245,12 +283,22 @@ int main(int argc, char* argv[]) {
 
             std::vector<double> times;
             times.reserve(runs);
+#ifdef DLP_ENABLE_CUDA
+            std::vector<CudaRenderTimings> cuda_timings;
+            CudaRenderer* cuda_renderer = dynamic_cast<CudaRenderer*>(renderer.get());
+            if (cuda_renderer != nullptr)
+                cuda_timings.reserve(runs);
+#endif
             std::vector<Vector3> last_frame;
             Timer timer;
             for (int r = 0; r < runs; ++r) {
                 timer.start();
                 last_frame = renderer->render_frame();
                 times.push_back(timer.stopAndGetMilliseconds() / 1000.0);
+#ifdef DLP_ENABLE_CUDA
+                if (cuda_renderer != nullptr)
+                    cuda_timings.push_back(cuda_renderer->last_timings());
+#endif
             }
             final_frames.emplace_back(current_model, std::move(last_frame));
 
@@ -288,8 +336,23 @@ int main(int argc, char* argv[]) {
             const std::string log_csv =
                 (log_dir / ("execution_" + current_model + "_" +
                             std::string(timestamp) + ".csv")).string();
-            write_csv(model_output.string(), current_model, rays, warmup, times, stats);
-            write_csv(log_csv, current_model, rays, warmup, times, stats);
+            write_csv(model_output.string(), current_model, rays,
+                      img_width, img_height, warmup, times, stats);
+            write_csv(log_csv, current_model, rays,
+                      img_width, img_height, warmup, times, stats);
+#ifdef DLP_ENABLE_CUDA
+            if (cuda_renderer != nullptr) {
+                const std::filesystem::path phase_output =
+                    model_output.parent_path() / "cuda_phases.csv";
+                const std::filesystem::path phase_log =
+                    log_dir / ("execution_cuda_phases_" + std::string(timestamp) + ".csv");
+                write_cuda_phase_csv(phase_output.string(), rays, img_width, img_height,
+                                     warmup, times, cuda_timings);
+                write_cuda_phase_csv(phase_log.string(), rays, img_width, img_height,
+                                     warmup, times, cuda_timings);
+                std::cout << "CUDA phase CSV: " << phase_output.string() << '\n';
+            }
+#endif
             std::cout << "CSV: " << model_output.string() << '\n';
             std::cout << "Log: " << log_csv << '\n';
 
@@ -321,7 +384,8 @@ int main(int argc, char* argv[]) {
 
             const std::string summary_path =
                 (all_output_dir / "summary_benchmark.csv").string();
-            write_comparison_summary_csv(summary_path, rays, warmup, model_summaries);
+            write_comparison_summary_csv(summary_path, rays, img_width, img_height,
+                                         warmup, model_summaries);
             std::cout << "Summary CSV: " << summary_path << '\n';
         }
 

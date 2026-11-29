@@ -32,6 +32,56 @@ void check_cuda(cudaError_t status, const char* operation) {
     }
 }
 
+/**
+ * @brief Evento CUDA RAII usado para marcar una fase del frame.
+ */
+class CudaEvent {
+public:
+    /** @brief Crea un evento CUDA y reporta errores de inicialización. */
+    CudaEvent() {
+        check_cuda(cudaEventCreate(&event_), "cudaEventCreate");
+    }
+
+    /** @brief Libera el evento asociado si fue creado correctamente. */
+    ~CudaEvent() {
+        if (event_ != nullptr) {
+            cudaEventDestroy(event_);
+        }
+    }
+
+    /** @brief Impide copiar la propiedad del evento CUDA. */
+    CudaEvent(const CudaEvent&) = delete;
+
+    /** @brief Impide duplicar la propiedad del evento CUDA. */
+    CudaEvent& operator=(const CudaEvent&) = delete;
+
+    /** @brief Registra este evento en el stream CUDA por defecto. */
+    void record() const {
+        check_cuda(cudaEventRecord(event_), "cudaEventRecord");
+    }
+
+    /** @brief Espera a que termine el trabajo marcado por este evento. */
+    void synchronize() const {
+        check_cuda(cudaEventSynchronize(event_), "cudaEventSynchronize");
+    }
+
+    /** @brief Devuelve el identificador CUDA requerido por la API de eventos. */
+    cudaEvent_t get() const { return event_; }
+
+private:
+    cudaEvent_t event_ = nullptr;
+};
+
+/**
+ * @brief Calcula el tiempo transcurrido entre dos eventos ya completados.
+ */
+double elapsed_ms(const CudaEvent& start, const CudaEvent& stop) {
+    float milliseconds = 0.0F;
+    check_cuda(cudaEventElapsedTime(&milliseconds, start.get(), stop.get()),
+               "cudaEventElapsedTime");
+    return static_cast<double>(milliseconds);
+}
+
 template <typename T>
 class DeviceBuffer {
 public:
@@ -125,6 +175,7 @@ void CudaRenderer::set_camera_pos(const Vector2& pos) {
 }
 
 std::vector<Vector3> CudaRenderer::render_frame() {
+    last_timings_ = {};
     const int width = constants::IMAGE_WIDTH;
     const int height = constants::IMAGE_HEIGHT;
     const std::size_t pixel_count =
@@ -139,13 +190,26 @@ std::vector<Vector3> CudaRenderer::render_frame() {
             circle.color.x, circle.color.y, circle.color.z
         });
     }
+    last_timings_.h2d_bytes = host_circles.size() * sizeof(DeviceCircle);
+    last_timings_.d2h_bytes = pixel_count * sizeof(DeviceColor);
 
     DeviceBuffer<DeviceCircle> device_circles(host_circles.size());
     DeviceBuffer<DeviceColor> device_frame(pixel_count);
+    CudaEvent h2d_start;
+    CudaEvent h2d_stop;
+    CudaEvent kernel_start;
+    CudaEvent kernel_stop;
+    CudaEvent d2h_start;
+    CudaEvent d2h_stop;
+
+    h2d_start.record();
     check_cuda(cudaMemcpy(device_circles.get(), host_circles.data(),
                          host_circles.size() * sizeof(DeviceCircle),
                          cudaMemcpyHostToDevice),
                "cudaMemcpy scene to device");
+    h2d_stop.record();
+    h2d_stop.synchronize();
+    last_timings_.h2d_ms = elapsed_ms(h2d_start, h2d_stop);
 
     constexpr unsigned int block_width = 16;
     constexpr unsigned int block_height = 16;
@@ -159,18 +223,25 @@ std::vector<Vector3> CudaRenderer::render_frame() {
         constants::BACKGROUND_COLOR.z
     };
 
+    kernel_start.record();
     render_kernel<<<grid, block>>>(
         device_frame.get(), device_circles.get(), host_circles.size(),
         width, height, camera_pos_.x, camera_pos_.y, constants::VIEW_SCALE,
         background);
     check_cuda(cudaGetLastError(), "launch render_kernel");
-    check_cuda(cudaDeviceSynchronize(), "synchronize render_kernel");
+    kernel_stop.record();
+    kernel_stop.synchronize();
+    last_timings_.kernel_ms = elapsed_ms(kernel_start, kernel_stop);
 
     std::vector<DeviceColor> device_colors(pixel_count);
+    d2h_start.record();
     check_cuda(cudaMemcpy(device_colors.data(), device_frame.get(),
                           pixel_count * sizeof(DeviceColor),
                           cudaMemcpyDeviceToHost),
                "cudaMemcpy frame to host");
+    d2h_stop.record();
+    d2h_stop.synchronize();
+    last_timings_.d2h_ms = elapsed_ms(d2h_start, d2h_stop);
 
     std::vector<Vector3> frame;
     frame.reserve(pixel_count);
