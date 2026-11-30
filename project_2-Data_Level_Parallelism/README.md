@@ -72,7 +72,7 @@ El ejecutable queda en `build-mingw/ray_tracing/rt_benchmark.exe`.
 
 ```
 rt_benchmark [--width W] [--height H] [--runs N] [--warmup N]
-             [--model sequential|simd|all] [--output results/benchmark.csv]
+             [--model sequential|simd|cuda|fpga|all] [--output results/benchmark.csv]
              [--image results/frame.ppm]
 ```
 
@@ -80,7 +80,7 @@ rt_benchmark [--width W] [--height H] [--runs N] [--warmup N]
 |--------|-------------|---------|
 | `--width W` | Ancho de la imagen en píxeles | 100 |
 | `--height H` | Alto de la imagen en píxeles | 100 |
-| `--model NAME` | Estrategia: `sequential`, `simd` (AVX2) o `all` | `sequential` |
+| `--model NAME` | Estrategia: `sequential`, `simd` (AVX2), `cuda`, `fpga` o `all` | `sequential` |
 | `--runs N` | Número de ejecuciones medidas | 10 |
 | `--warmup N` | Ejecuciones descartadas antes de medir | 1 |
 | `--output PATH` | Ruta base para CSVs; con `all`, se usa su directorio | `results/benchmark.csv` |
@@ -93,6 +93,19 @@ compatible con AVX2 y deja los píxeles sobrantes al final de cada fila al kerne
 escalar. La estrategia secuencial continúa siendo la opción predeterminada.
 Consulta la [guía de intrinsics AVX](docs/simd_intrinsics.md) para ver cómo
 funciona cada instrucción vectorial usada por el renderer.
+
+La estrategia `fpga` requiere una DE1-SoC conectada por USB-Blaster y
+`quartus_stp` disponible en el `PATH` (o indicado por `DLP_QUARTUS_STP`).
+El renderer envía el frame en lotes row-major de hasta cuatro rayos mediante
+Virtual JTAG, informa por separado la latencia de transporte y los ciclos
+internos acumulados, y recupera el índice del círculo ganador para reconstruir
+el color RGB. No se incluye FPGA en `--model all`, ya que requiere hardware
+externo; ejecútala explícitamente con `--model fpga`.
+
+Los fallos del puente se reportan como `FpgaRendererError` con un código
+`FpgaErrorCode`: entrada Q16.16 inválida, hardware/dispositivo no disponible,
+timeout del mailbox, timeout del acelerador, `protocol_error` del RTL o fallo
+de transporte/formato de respuesta.
 
 `--model all` ejecuta todos los modelos disponibles en el benchmark (actualmente
 `sequential` y `simd`). Cada modelo conserva su último frame medido; al terminar,

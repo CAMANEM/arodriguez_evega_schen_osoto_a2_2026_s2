@@ -28,6 +28,8 @@ module ray_tracing_accel (
     logic [1:0] jtag_scene_count;
     logic [3:0] batch_hit_vector;
     logic signed [63:0] batch_discriminant [0:3];
+    logic [1:0] batch_hit_circle [0:3];
+    logic signed [31:0] batch_t_near [0:3];
     logic batch_done;
     logic jtag_start;
 
@@ -57,6 +59,8 @@ module ray_tracing_accel (
         .scene_count(jtag_scene_count),
         .batch_hit(batch_hit_vector),
         .batch_discriminant(batch_discriminant),
+        .batch_hit_circle(batch_hit_circle),
+        .batch_t_near(batch_t_near),
         .jtag_start(jtag_start)
     );
 
@@ -89,7 +93,9 @@ module ray_tracing_accel (
         .hit(hit),
         .discriminant(ray_discriminant),
         .batch_hit(batch_hit_vector),
-        .batch_discriminant(batch_discriminant)
+        .batch_discriminant(batch_discriminant),
+        .batch_hit_circle(batch_hit_circle),
+        .batch_t_near(batch_t_near)
     );
 
     always_ff @(posedge clk_50mhz or negedge reset_n) begin

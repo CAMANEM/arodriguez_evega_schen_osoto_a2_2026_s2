@@ -11,6 +11,7 @@ set(SIMD_SRC src/core/SimdRenderer.cpp)
 set(CUDA_SRC src/cuda/CudaRenderer.cu)
 set(CUDA_TEST_SRC tests/correctness/cuda_renderer_test.cu)
 set(RT_SRC
+    src/core/FpgaRenderer.cpp
     src/core/SequentialRenderer.cpp
     ${SIMD_SRC}
     src/main_benchmark.cpp
@@ -63,6 +64,16 @@ if(BUILD_TESTING)
         ${CMAKE_CURRENT_SOURCE_DIR}/include
     )
     add_test(NAME simd_correctness COMMAND simd_correctness_test)
+
+    add_executable(fpga_renderer_test
+        tests/correctness/fpga_renderer_test.cpp
+        src/core/FpgaRenderer.cpp
+    )
+    target_include_directories(fpga_renderer_test PRIVATE
+        ${CMAKE_SOURCE_DIR}/shared/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+    add_test(NAME fpga_renderer_correctness COMMAND fpga_renderer_test)
 
     if(DLP_ENABLE_CUDA)
         add_executable(cuda_correctness_test

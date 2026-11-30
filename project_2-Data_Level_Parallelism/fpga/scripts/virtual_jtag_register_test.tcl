@@ -10,7 +10,7 @@ set hardware_name [lindex $hardware_names 0]
 set device_names [get_device_names -hardware_name $hardware_name]
 set device_name ""
 foreach candidate $device_names {
-    if {[string match "*5CSE(*" $candidate]} {
+    if {[string match "*5CSE*" $candidate]} {
         set device_name $candidate
         break
     }
@@ -50,6 +50,7 @@ proc wait_for_mailbox_ready {phase} {
         if {[read_mailbox_ready]} {
             return
         }
+        after 1
     }
     error "Virtual JTAG mailbox did not acknowledge the $phase operation."
 }
@@ -115,6 +116,7 @@ proc run_and_check_case {
             set completed 1
             break
         }
+        after 1
     }
     if {!$completed} {
         error "$case_name: ray intersection timed out."
@@ -135,8 +137,15 @@ proc run_and_check_case {
             $discriminant_hi $discriminant_lo]
     }
 
-    puts [format "PASS: %s hit=%d discriminant=0x%08X%08X" \
-        $case_name $actual_hit $discriminant_hi $discriminant_lo]
+    set cycles_lo [read_register 10]
+    set cycles_hi [read_register 11]
+    if {$cycles_lo == 0 && $cycles_hi == 0} {
+        error "$case_name: expected a non-zero internal cycle count."
+    }
+
+    puts [format "PASS: %s hit=%d discriminant=0x%08X%08X cycles=0x%08X%08X" \
+        $case_name $actual_hit $discriminant_hi $discriminant_lo \
+        $cycles_hi $cycles_lo]
 }
 
 write_register 12 1
@@ -228,6 +237,7 @@ for {set attempt 0} {$attempt < 100} {incr attempt} {
         set batch_completed 1
         break
     }
+    after 1
 }
 if {!$batch_completed} {
     error "batch test: timed out."
@@ -236,7 +246,49 @@ set batch_hit [read_register 38]
 if {$batch_hit != 1} {
     error [format "batch test: expected batch_hit=1, got %d." $batch_hit]
 }
+set batch_winners [read_register 47]
+if {($batch_winners & 0xF) != 0 || (($batch_winners >> 4) & 0xF) != 0xF} {
+    error [format "batch test: expected winners 0xF0, got 0x%08X." $batch_winners]
+}
+if {[read_register 48] <= 0 || [read_register 49] != 0} {
+    error "batch test: t_near outputs did not match the hit mask."
+}
 puts [format "PASS: batch 2-ray x 3-circle test batch_hit=0x%X" $batch_hit]
+set batch_cycles_lo [read_register 10]
+set batch_cycles_hi [read_register 11]
+if {$batch_cycles_lo == 0 && $batch_cycles_hi == 0} {
+    error "batch test: expected a non-zero internal cycle count."
+}
+puts [format "PASS: batch internal cycles=0x%08X%08X" \
+    $batch_cycles_hi $batch_cycles_lo]
+
+# Invalid batch sizes must be rejected instead of silently clamped.
+write_register 12 0
+set status [read_register 7]
+if {($status & 8) == 0} {
+    error "batch size 0 was not rejected with protocol_error."
+}
+puts "PASS: batch size 0 rejected"
+write_register 7 4
+if {[read_register 7] & 8} {
+    error "protocol_error did not clear through REG_CONTROL[2]."
+}
+
+write_register 12 5
+set status [read_register 7]
+if {($status & 8) == 0} {
+    error "batch size 5 was not rejected with protocol_error."
+}
+puts "PASS: batch size 5 rejected"
+write_register 7 4
+
+# An out-of-range register read must report a protocol error.
+read_register 53
+set status [read_register 7]
+if {($status & 8) == 0} {
+    error "out-of-range register read was not rejected with protocol_error."
+}
+puts "PASS: out-of-range register read rejected"
 
 device_unlock
 close_device

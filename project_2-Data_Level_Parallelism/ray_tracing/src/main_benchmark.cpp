@@ -12,6 +12,7 @@
  */
 #include "config/raytracing_config.hpp"
 #include "core/strategies/IRenderer.h"
+#include "core/strategies/FpgaRenderer.h"
 #include "core/strategies/SimdRenderer.h"
 #include "core/strategies/SequentialRenderer.h"
 #ifdef DLP_ENABLE_CUDA
@@ -156,6 +157,8 @@ static std::unique_ptr<IRenderer> create_renderer(const std::string& model) {
         return std::make_unique<SequentialRenderer>();
     if (model == "simd")
         return std::make_unique<SimdRenderer>();
+    if (model == "fpga")
+        return std::make_unique<FpgaRenderer>();
 #ifdef DLP_ENABLE_CUDA
     if (model == "cuda")
         return std::make_unique<CudaRenderer>();
@@ -210,7 +213,7 @@ int main(int argc, char* argv[]) {
 #ifdef DLP_ENABLE_CUDA
                     "cuda, "
 #endif
-                    "or all (default sequential)\n"
+                    "fpga, or all (default sequential)\n"
                     "  --runs   N    measured repetitions (default 10)\n"
                     "  --warmup N    discarded warmup runs (default 1)\n"
                     "  --output PATH CSV path (or output directory with --model all)\n"
@@ -248,7 +251,7 @@ int main(int argc, char* argv[]) {
 #ifdef DLP_ENABLE_CUDA
             models.push_back("cuda");
 #endif
-        } else if (model == "sequential" || model == "simd")
+        } else if (model == "sequential" || model == "simd" || model == "fpga")
             models = {model};
 #ifdef DLP_ENABLE_CUDA
         else if (model == "cuda")
@@ -259,7 +262,7 @@ int main(int argc, char* argv[]) {
                 "CUDA renderer is not enabled; configure with -DDLP_ENABLE_CUDA=ON");
 #endif
         else
-            throw std::invalid_argument("--model must be sequential, simd, or all");
+            throw std::invalid_argument("--model must be sequential, simd, fpga, or all");
 
         std::time_t now = std::time(nullptr);
         std::tm* tm_now = std::localtime(&now);
@@ -295,6 +298,12 @@ int main(int argc, char* argv[]) {
                 timer.start();
                 last_frame = renderer->render_frame();
                 times.push_back(timer.stopAndGetMilliseconds() / 1000.0);
+                if (auto* fpga_renderer = dynamic_cast<FpgaRenderer*>(renderer.get())) {
+                    std::cout << "FPGA transport: "
+                              << std::fixed << std::setprecision(3)
+                              << fpga_renderer->last_jtag_latency_ms() << " ms; hardware cycles: "
+                              << fpga_renderer->last_hardware_cycles() << '\n';
+                }
 #ifdef DLP_ENABLE_CUDA
                 if (cuda_renderer != nullptr)
                     cuda_timings.push_back(cuda_renderer->last_timings());

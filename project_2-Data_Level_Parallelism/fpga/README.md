@@ -39,7 +39,7 @@ La escena puede sobrescribirse mediante JTAG y permanece cargada entre lotes dif
 
 Los registros 0-11 mantienen compatibilidad con la interfaz individual previa (escribir en `4-6` activa modo de 1 circulo; escribir en `29-37` restaura la escena de 3 circulos). El lote usa las direcciones 12-46:
 
-- `12`: cantidad de rayos del lote, limitada a cuatro.
+- `12`: cantidad de rayos del lote (`1..4`); `0` o `>4` activa `protocol_error` y no se satura.
 - `13-16`: `ray_ox` de los rayos 0-3.
 - `17-20`: `ray_oy` de los rayos 0-3.
 - `21-24`: `ray_dx` de los rayos 0-3.
@@ -50,8 +50,17 @@ Los registros 0-11 mantienen compatibilidad con la interfaz individual previa (e
 - `38`: mascara de impacto de los cuatro rayos.
 - `39-42`: discriminante bajo de los rayos 0-3.
 - `43-46`: discriminante alto de los rayos 0-3.
+- `47`: índice del círculo ganador por rayo (nibble `0..2`; `0xF` si no hay impacto).
+- `48-51`: `t_near` en Q16.16 por rayo.
+- `52`: comando ISA mínimo (`isa/isa_opcodes.svh`).
 
 Escribir el bit 0 del registro 7 inicia el lote. El registro 7 tambien expone estado, impacto global, discriminante de compatibilidad y error de protocolo mediante los bits existentes.
+
+La especificación de opcodes y su relación con Virtual JTAG está en
+[`isa/README.md`](isa/README.md). El benchmark expone `--model fpga`, que usa
+`quartus_stp` (configurable mediante `DLP_QUARTUS_STP`), transmite el frame en
+lotes row-major de hasta cuatro rayos y reporta por separado la latencia JTAG y
+los ciclos internos leídos de `10-11`.
 
 ## Pruebas
 

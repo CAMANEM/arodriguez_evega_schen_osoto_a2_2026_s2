@@ -22,6 +22,8 @@ module tb_batch_datapath_ray_intersection;
     logic signed [63:0] discriminant;
     logic [RAY_COUNT-1:0] batch_hit;
     logic signed [63:0] batch_discriminant [0:RAY_COUNT-1];
+    logic [1:0] batch_hit_circle [0:RAY_COUNT-1];
+    logic signed [31:0] batch_t_near [0:RAY_COUNT-1];
 
     always #10 clk = ~clk;
 
@@ -52,6 +54,10 @@ module tb_batch_datapath_ray_intersection;
         #1;
         if (batch_hit !== 4'b0001)
             $fatal(1, "expected batch_hit=0001, got %b", batch_hit);
+        if (batch_hit_circle[0] !== 2'd0 || batch_t_near[0] <= 0)
+            $fatal(1, "expected ray 0 to select circle 0 with positive t_near");
+        if (batch_hit_circle[1] !== 2'd3 || batch_t_near[1] !== 0)
+            $fatal(1, "expected ray 1 to have no winning circle or t_near");
 
         // Single-circle compatibility mode (matches legacy registers 0-6)
         @(negedge clk);
@@ -70,7 +76,9 @@ module tb_batch_datapath_ray_intersection;
         @(negedge clk); start = 1'b0;
         wait(done);
         #1;
-        if (batch_hit !== 4'b0001 || batch_discriminant[0] !== 64'sd1717986918400000000)
+        if (batch_hit !== 4'b0001 ||
+            batch_discriminant[0] !== 64'sd1717986918400000000 ||
+            batch_hit_circle[0] !== 2'd0 || batch_t_near[0] <= 0)
             $fatal(1, "wide stress failed: hit=%b disc=%0d", batch_hit, batch_discriminant[0]);
 
         // Ray pointing away in 1-circle mode must ignore circles 1 and 2
@@ -84,7 +92,9 @@ module tb_batch_datapath_ray_intersection;
         @(negedge clk); start = 1'b0;
         wait(done);
         #1;
-        if (batch_hit !== 4'b0000 || batch_discriminant[0] !== 64'sd17179869184)
+        if (batch_hit !== 4'b0000 ||
+            batch_discriminant[0] !== 64'sd17179869184 ||
+            batch_hit_circle[0] !== 2'd3 || batch_t_near[0] !== 0)
             $fatal(1, "1-circle away failed: hit=%b disc=%0d", batch_hit, batch_discriminant[0]);
 
         $display("PASS: batch of three circles and four-ray buffer");
