@@ -21,6 +21,7 @@ module virtual_jtag_register (
     output logic signed [31:0]      scene_cy_buffer [0:2],
     output logic signed [31:0]      scene_r2_buffer [0:2],
     output logic        [7:0]      batch_size,
+    output logic        [1:0]      scene_count,
     input  logic        [3:0]      batch_hit,
     input  logic signed [63:0]      batch_discriminant [0:3],
     output logic                    jtag_start
@@ -183,6 +184,7 @@ module virtual_jtag_register (
             scene_cy           <= 32'sd0;
             scene_r2           <= 32'sd47368;
             batch_size         <= 8'd1;
+            scene_count        <= 2'd3;
             for (ri = 0; ri < 4; ri = ri + 1) begin
                 ray_ox_buffer[ri] <= 32'sd0;
                 ray_oy_buffer[ri] <= 32'sd0;
@@ -237,14 +239,17 @@ module virtual_jtag_register (
                         REG_SCENE_CX: begin
                             scene_cx <= $signed(command_value);
                             scene_cx_buffer[0] <= $signed(command_value);
+                            scene_count <= 2'd1;
                         end
                         REG_SCENE_CY: begin
                             scene_cy <= $signed(command_value);
                             scene_cy_buffer[0] <= $signed(command_value);
+                            scene_count <= 2'd1;
                         end
                         REG_SCENE_R2: begin
                             scene_r2 <= $signed(command_value);
                             scene_r2_buffer[0] <= $signed(command_value);
+                            scene_count <= 2'd1;
                         end
                         REG_BATCH_SIZE: batch_size <= (command_value[7:0] > 8'd4) ? 8'd4 : command_value[7:0];
                         REG_CONTROL: begin
@@ -277,12 +282,15 @@ module virtual_jtag_register (
                             end else if (command_address >= REG_SCENE_CX_0 && command_address < REG_SCENE_CX_0 + 8'd3) begin
                                 scene_cx_buffer[command_address - REG_SCENE_CX_0] <= $signed(command_value);
                                 if (command_address == REG_SCENE_CX_0) scene_cx <= $signed(command_value);
+                                scene_count <= 2'd3;
                             end else if (command_address >= REG_SCENE_CY_0 && command_address < REG_SCENE_CY_0 + 8'd3) begin
                                 scene_cy_buffer[command_address - REG_SCENE_CY_0] <= $signed(command_value);
                                 if (command_address == REG_SCENE_CY_0) scene_cy <= $signed(command_value);
+                                scene_count <= 2'd3;
                             end else if (command_address >= REG_SCENE_R2_0 && command_address < REG_SCENE_R2_0 + 8'd3) begin
                                 scene_r2_buffer[command_address - REG_SCENE_R2_0] <= $signed(command_value);
                                 if (command_address == REG_SCENE_R2_0) scene_r2 <= $signed(command_value);
+                                scene_count <= 2'd3;
                             end else protocol_error <= 1'b1;
                         end
                     endcase

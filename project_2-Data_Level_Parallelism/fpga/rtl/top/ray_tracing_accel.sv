@@ -25,6 +25,7 @@ module ray_tracing_accel (
     logic signed [31:0] jtag_scene_cy_buffer [0:2];
     logic signed [31:0] jtag_scene_r2_buffer [0:2];
     logic [7:0] jtag_batch_size;
+    logic [1:0] jtag_scene_count;
     logic [3:0] batch_hit_vector;
     logic signed [63:0] batch_discriminant [0:3];
     logic batch_done;
@@ -53,6 +54,7 @@ module ray_tracing_accel (
         .scene_cy_buffer(jtag_scene_cy_buffer),
         .scene_r2_buffer(jtag_scene_r2_buffer),
         .batch_size(jtag_batch_size),
+        .scene_count(jtag_scene_count),
         .batch_hit(batch_hit_vector),
         .batch_discriminant(batch_discriminant),
         .jtag_start(jtag_start)
@@ -74,6 +76,7 @@ module ray_tracing_accel (
         .reset_n(reset_n),
         .start(control_exec_start),
         .batch_size(jtag_batch_size),
+        .scene_count(jtag_scene_count),
         .ray_ox(jtag_ray_ox_buffer),
         .ray_oy(jtag_ray_oy_buffer),
         .ray_dx(jtag_ray_dx_buffer),

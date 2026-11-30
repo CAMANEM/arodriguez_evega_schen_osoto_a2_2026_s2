@@ -21,7 +21,7 @@ El diseno procesa hasta cuatro rayos por lote y tres circulos por rayo. Todos lo
 - `control_unit.sv`: estados `IDLE`, `LOAD`, `BUSY` y `DONE`, contador interno y pulso de arranque.
 - `batch_datapath_ray_intersection.sv`: procesa el lote contra los tres circulos y calcula el impacto agregado por rayo.
 - `ray_tracing_accel.sv`: top-level del acelerador.
-- `datapath_ray_intersection.sv`: kernel Q16.16 individual conservado para pruebas y reutilizacion.
+- `datapath_ray_intersection.sv`: kernel Q16.16 individual conservado para pruebas y reutilizacion (incluye calculo iterativo de `t_near` y deteccion `arithmetic_error`).
 
 ## Escena por defecto
 
@@ -37,7 +37,7 @@ La escena puede sobrescribirse mediante JTAG y permanece cargada entre lotes dif
 
 ## Registros JTAG
 
-Los registros 0-11 mantienen compatibilidad con la interfaz individual previa. El lote usa las direcciones 12-46:
+Los registros 0-11 mantienen compatibilidad con la interfaz individual previa (escribir en `4-6` activa modo de 1 circulo; escribir en `29-37` restaura la escena de 3 circulos). El lote usa las direcciones 12-46:
 
 - `12`: cantidad de rayos del lote, limitada a cuatro.
 - `13-16`: `ray_ox` de los rayos 0-3.

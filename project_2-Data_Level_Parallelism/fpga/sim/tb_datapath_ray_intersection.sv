@@ -15,6 +15,8 @@ module tb_datapath_ray_intersection;
     logic result_valid;
     logic hit;
     logic signed [63:0] discriminant;
+    logic signed [31:0] t_near;
+    logic arithmetic_error;
 
     localparam logic signed [31:0] Q_ONE = 32'sd65536;
 
@@ -33,7 +35,9 @@ module tb_datapath_ray_intersection;
         .scene_r2,
         .result_valid,
         .hit,
-        .discriminant
+        .discriminant,
+        .t_near,
+        .arithmetic_error
     );
 
     task automatic check_case(
@@ -44,8 +48,10 @@ module tb_datapath_ray_intersection;
         input logic signed [31:0] dy,
         input logic signed [31:0] r2,
         input logic expected_hit,
+        input logic signed [31:0] expected_t_near,
         input logic signed [63:0] expected_discriminant
     );
+        integer wait_cycles;
         begin
             @(negedge clk);
             ray_ox = ox;
@@ -59,16 +65,26 @@ module tb_datapath_ray_intersection;
 
             @(posedge clk);
             #1;
+            input_valid = 1'b0;
+            for (wait_cycles = 0;
+                 wait_cycles < 110 && !result_valid;
+                 wait_cycles = wait_cycles + 1) begin
+                @(posedge clk);
+                #1;
+            end
             if (!result_valid)
-                $fatal(1, "%s: result_valid was not asserted", case_name);
+                $fatal(1, "%s: computation timed out", case_name);
+            if (arithmetic_error !== 1'b0)
+                $fatal(1, "%s: unexpected arithmetic error", case_name);
             if (hit !== expected_hit)
                 $fatal(1, "%s: expected hit=%0d, got hit=%0d",
                        case_name, expected_hit, hit);
+            if (t_near !== expected_t_near)
+                $fatal(1, "%s: expected t_near=%0d, got t_near=%0d",
+                       case_name, expected_t_near, t_near);
             if (discriminant !== expected_discriminant)
                 $fatal(1, "%s: expected discriminant=%0d, got %0d",
                        case_name, expected_discriminant, discriminant);
-
-            input_valid = 1'b0;
         end
     endtask
 
@@ -78,37 +94,42 @@ module tb_datapath_ray_intersection;
         check_case(
             "forward hit",
             -32'sd131072, 32'sd0, Q_ONE, 32'sd0, Q_ONE,
-            1'b1, 64'sd17179869184
+            1'b1, 32'sd65536, 64'sd17179869184
+        );
+        check_case(
+            "wide products, non-unit stress",
+            -32'sd655360000, 32'sd0, 32'sd655360000, 32'sd0, Q_ONE,
+            1'b1, 32'sd65529, 64'sd1717986918400000000
         );
         check_case(
             "ray pointing away",
             32'sd131072, 32'sd0, Q_ONE, 32'sd0, Q_ONE,
-            1'b0, 64'sd17179869184
+            1'b0, 32'sd0, 64'sd17179869184
         );
         check_case(
             "origin inside circle",
             32'sd0, 32'sd0, Q_ONE, 32'sd0, Q_ONE,
-            1'b0, 64'sd17179869184
+            1'b0, 32'sd0, 64'sd17179869184
         );
         check_case(
             "miss",
             -32'sd131072, 32'sd131072, Q_ONE, 32'sd0, Q_ONE,
-            1'b0, -64'sd51539607552
+            1'b0, 32'sd0, -64'sd51539607552
         );
         check_case(
             "tangent",
             -32'sd131072, Q_ONE, Q_ONE, 32'sd0, Q_ONE,
-            1'b1, 64'sd0
+            1'b1, 32'sd131072, 64'sd0
         );
         check_case(
             "near root exactly zero",
             -Q_ONE, 32'sd0, Q_ONE, 32'sd0, Q_ONE,
-            1'b0, 64'sd17179869184
+            1'b0, 32'sd0, 64'sd17179869184
         );
         check_case(
             "zero direction",
             -32'sd131072, 32'sd0, 32'sd0, 32'sd0, Q_ONE,
-            1'b0, 64'sd0
+            1'b0, 32'sd0, 64'sd0
         );
 
         $display("PASS: all ray-circle datapath cases");

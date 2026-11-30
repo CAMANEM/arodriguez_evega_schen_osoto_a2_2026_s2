@@ -98,7 +98,9 @@ proc read_register {address} {
     return [expr 0x$value_hex]
 }
 
-proc run_and_check_case {case_name expected_hit expected_disc_hi expected_disc_lo} {
+proc run_and_check_case {
+    case_name expected_hit expected_disc_hi expected_disc_lo
+} {
     write_register 7 6
     write_register 7 1
 
@@ -137,6 +139,8 @@ proc run_and_check_case {case_name expected_hit expected_disc_hi expected_disc_l
         $case_name $actual_hit $discriminant_hi $discriminant_lo]
 }
 
+write_register 12 1
+
 set input_registers {
     0 -131072
     1 0
@@ -160,7 +164,13 @@ foreach {address value} $input_registers {
 
 run_and_check_case "forward hit" 1 4 0
 
+write_register 0 -655360000
+write_register 2 655360000
+run_and_check_case "wide products, non-unit stress" \
+    1 0x17D78400 0
+
 write_register 0 131072
+write_register 2 65536
 run_and_check_case "ray pointing away" 0 4 0
 
 write_register 0 0
@@ -173,6 +183,60 @@ run_and_check_case "tangent" 1 0 0
 write_register 0 -65536
 write_register 1 0
 run_and_check_case "near root exactly zero" 0 4 0
+
+write_register 0 -131072
+write_register 1 131072
+run_and_check_case "line misses circle" 0 4294967284 0
+
+write_register 0 -131072
+write_register 1 0
+write_register 2 0
+write_register 3 0
+run_and_check_case "zero direction" 0 0 0
+
+# Batch verification (2 rays against 3 circles)
+write_register 12 2
+write_register 13 -262144
+write_register 17 0
+write_register 21 65536
+write_register 25 0
+write_register 14 196608
+write_register 18 0
+write_register 22 65536
+write_register 26 0
+
+write_register 29 -196608
+write_register 32 0
+write_register 35 47368
+write_register 30 0
+write_register 33 0
+write_register 36 119430
+write_register 31 196608
+write_register 34 0
+write_register 37 27689
+
+write_register 7 6
+write_register 7 1
+
+set batch_completed 0
+for {set attempt 0} {$attempt < 100} {incr attempt} {
+    set status [read_register 7]
+    if {$status & 8} {
+        error [format "batch test: FPGA reported protocol error (status 0x%08X)." $status]
+    }
+    if {(($status & 2) != 0) && (($status & 1) == 0)} {
+        set batch_completed 1
+        break
+    }
+}
+if {!$batch_completed} {
+    error "batch test: timed out."
+}
+set batch_hit [read_register 38]
+if {$batch_hit != 1} {
+    error [format "batch test: expected batch_hit=1, got %d." $batch_hit]
+}
+puts [format "PASS: batch 2-ray x 3-circle test batch_hit=0x%X" $batch_hit]
 
 device_unlock
 close_device
