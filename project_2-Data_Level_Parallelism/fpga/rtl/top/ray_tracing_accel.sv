@@ -8,10 +8,7 @@ module ray_tracing_accel (
 );
 
     logic [63:0] cycle_count;
-    logic ray_result_valid;
     logic signed [63:0] ray_discriminant;
-    logic signed [31:0] ray_t_near;
-    logic ray_arithmetic_error;
     logic control_exec_start;
     logic signed [31:0] jtag_ray_ox;
     logic signed [31:0] jtag_ray_oy;
@@ -20,6 +17,18 @@ module ray_tracing_accel (
     logic signed [31:0] jtag_scene_cx;
     logic signed [31:0] jtag_scene_cy;
     logic signed [31:0] jtag_scene_r2;
+    logic signed [31:0] jtag_ray_ox_buffer [0:3];
+    logic signed [31:0] jtag_ray_oy_buffer [0:3];
+    logic signed [31:0] jtag_ray_dx_buffer [0:3];
+    logic signed [31:0] jtag_ray_dy_buffer [0:3];
+    logic signed [31:0] jtag_scene_cx_buffer [0:2];
+    logic signed [31:0] jtag_scene_cy_buffer [0:2];
+    logic signed [31:0] jtag_scene_r2_buffer [0:2];
+    logic [7:0] jtag_batch_size;
+    logic [1:0] jtag_scene_count;
+    logic [3:0] batch_hit_vector;
+    logic signed [63:0] batch_discriminant [0:3];
+    logic batch_done;
     logic jtag_start;
 
     virtual_jtag_register jtag_register (
@@ -29,8 +38,6 @@ module ray_tracing_accel (
         .done(done),
         .hit(hit),
         .discriminant(ray_discriminant),
-        .t_near(ray_t_near),
-        .arithmetic_error(ray_arithmetic_error),
         .cycle_count(cycle_count),
         .ray_ox(jtag_ray_ox),
         .ray_oy(jtag_ray_oy),
@@ -39,6 +46,17 @@ module ray_tracing_accel (
         .scene_cx(jtag_scene_cx),
         .scene_cy(jtag_scene_cy),
         .scene_r2(jtag_scene_r2),
+        .ray_ox_buffer(jtag_ray_ox_buffer),
+        .ray_oy_buffer(jtag_ray_oy_buffer),
+        .ray_dx_buffer(jtag_ray_dx_buffer),
+        .ray_dy_buffer(jtag_ray_dy_buffer),
+        .scene_cx_buffer(jtag_scene_cx_buffer),
+        .scene_cy_buffer(jtag_scene_cy_buffer),
+        .scene_r2_buffer(jtag_scene_r2_buffer),
+        .batch_size(jtag_batch_size),
+        .scene_count(jtag_scene_count),
+        .batch_hit(batch_hit_vector),
+        .batch_discriminant(batch_discriminant),
         .jtag_start(jtag_start)
     );
 
@@ -46,29 +64,32 @@ module ray_tracing_accel (
         .clk(clk_50mhz),
         .reset_n(reset_n),
         .start(jtag_start),
-        .compute_done(ray_result_valid),
+        .compute_done(batch_done),
         .exec_start(control_exec_start),
         .busy(busy),
         .done(done),
         .cycle_count(cycle_count)
     );
 
-    datapath_ray_intersection ray_datapath (
+    batch_datapath_ray_intersection batch_datapath (
         .clk(clk_50mhz),
         .reset_n(reset_n),
-        .input_valid(control_exec_start),
-        .ray_ox(jtag_ray_ox),
-        .ray_oy(jtag_ray_oy),
-        .ray_dx(jtag_ray_dx),
-        .ray_dy(jtag_ray_dy),
-        .scene_cx(jtag_scene_cx),
-        .scene_cy(jtag_scene_cy),
-        .scene_r2(jtag_scene_r2),
-        .result_valid(ray_result_valid),
+        .start(control_exec_start),
+        .batch_size(jtag_batch_size),
+        .scene_count(jtag_scene_count),
+        .ray_ox(jtag_ray_ox_buffer),
+        .ray_oy(jtag_ray_oy_buffer),
+        .ray_dx(jtag_ray_dx_buffer),
+        .ray_dy(jtag_ray_dy_buffer),
+        .scene_cx(jtag_scene_cx_buffer),
+        .scene_cy(jtag_scene_cy_buffer),
+        .scene_r2(jtag_scene_r2_buffer),
+        .busy(),
+        .done(batch_done),
         .hit(hit),
         .discriminant(ray_discriminant),
-        .t_near(ray_t_near),
-        .arithmetic_error(ray_arithmetic_error)
+        .batch_hit(batch_hit_vector),
+        .batch_discriminant(batch_discriminant)
     );
 
     always_ff @(posedge clk_50mhz or negedge reset_n) begin

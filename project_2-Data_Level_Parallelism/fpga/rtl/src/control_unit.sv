@@ -11,7 +11,8 @@ module control_unit (
 
     typedef enum logic [1:0] {
         IDLE,
-        EXECUTE,
+        LOAD,
+        BUSY,
         DONE
     } state_t;
 
@@ -33,12 +34,17 @@ module control_unit (
                     if (start) begin
                         busy        <= 1'b1;
                         cycle_count <= 64'd0;
-                        exec_start  <= 1'b1;
-                        state       <= EXECUTE;
+                        state       <= LOAD;
                     end
                 end
 
-                EXECUTE: begin
+                LOAD: begin
+                    cycle_count <= cycle_count + 1'b1;
+                    exec_start  <= 1'b1;
+                    state       <= BUSY;
+                end
+
+                BUSY: begin
                     cycle_count <= cycle_count + 1'b1;
                     if (compute_done) begin
                         busy  <= 1'b0;
