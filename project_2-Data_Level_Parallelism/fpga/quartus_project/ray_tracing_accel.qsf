@@ -54,12 +54,22 @@ set_global_assignment -name PARTITION_FITTER_PRESERVATION_LEVEL PLACEMENT_AND_RO
 set_global_assignment -name PARTITION_COLOR 16764057 -section_id Top
 set_global_assignment -name POWER_PRESET_COOLING_SOLUTION "23 MM HEAT SINK WITH 200 LFPM AIRFLOW"
 set_global_assignment -name POWER_BOARD_THERMAL_MODEL "NONE (CONSERVATIVE)"
+set_global_assignment -name SDC_FILE ../constraints/ray_tracing_accel.sdc
+set_global_assignment -name SYSTEMVERILOG_FILE ../rtl/src/batch_datapath_ray_intersection.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../rtl/src/virtual_jtag_register.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../rtl/src/control_unit.sv
-set_global_assignment -name SYSTEMVERILOG_FILE ../rtl/src/batch_datapath_ray_intersection.sv
-set_global_assignment -name SYSTEMVERILOG_FILE ../sim/tb_datapath_ray_intersection.sv
-set_global_assignment -name SYSTEMVERILOG_FILE ../sim/tb_batch_datapath_ray_intersection.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../rtl/src/datapath_ray_intersection.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../rtl/top/ray_tracing_accel.sv
 set_location_assignment PIN_AF14 -to clk_50mhz
+set_location_assignment PIN_AA14 -to reset_n
+set_location_assignment PIN_V16 -to heartbeat
+set_location_assignment PIN_W16 -to busy
+set_location_assignment PIN_V17 -to done
+set_location_assignment PIN_V18 -to hit
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to clk_50mhz
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to reset_n
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to heartbeat
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to busy
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to done
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to hit
 set_instance_assignment -name PARTITION_HIERARCHY root_partition -to | -section_id Top

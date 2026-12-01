@@ -97,6 +97,25 @@ module tb_batch_datapath_ray_intersection;
             batch_hit_circle[0] !== 2'd3 || batch_t_near[0] !== 0)
             $fatal(1, "1-circle away failed: hit=%b disc=%0d", batch_hit, batch_discriminant[0]);
 
+        // Repeat the same forward-hit operation without resetting the datapath.
+        @(negedge clk);
+        ray_ox[0] = -32'sd131072;
+        ray_oy[0] = 32'sd0;
+        ray_dx[0] = 32'sd65536;
+        ray_dy[0] = 32'sd0;
+        for (int repeat_index = 0; repeat_index < 2; repeat_index = repeat_index + 1) begin
+            @(negedge clk); start = 1'b1;
+            @(negedge clk); start = 1'b0;
+            wait(done);
+            #1;
+            if (batch_hit !== 4'b0001 ||
+                batch_discriminant[0] !== 64'sh0000000400000000 ||
+                batch_hit_circle[0] !== 2'd0 ||
+                batch_t_near[0] !== 32'sd65536)
+                $fatal(1, "repeated forward hit %0d failed: hit=%b disc=0x%016h",
+                    repeat_index, batch_hit, batch_discriminant[0]);
+        end
+
         $display("PASS: batch of three circles and four-ray buffer");
         $finish;
     end

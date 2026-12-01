@@ -19,7 +19,7 @@ El diseno procesa hasta cuatro rayos por lote y tres circulos por rayo. Todos lo
 
 - `virtual_jtag_register.sv`: transporte JTAG, buffers de entrada/salida y registros de estado.
 - `control_unit.sv`: estados `IDLE`, `LOAD`, `BUSY` y `DONE`, contador interno y pulso de arranque.
-- `batch_datapath_ray_intersection.sv`: procesa el lote contra los tres circulos y calcula el impacto agregado por rayo.
+- `batch_datapath_ray_intersection.sv`: procesa el lote contra los tres circulos y calcula el impacto agregado por rayo. El cálculo aritmético está segmentado en `PREP`, `MULTIPLY`, `COEFF`, `DISC_MUL` y `EVAL` para cumplir el reloj de 50 MHz; agrega cuatro ciclos internos por rayo respecto a la evaluación monolítica anterior.
 - `ray_tracing_accel.sv`: top-level del acelerador.
 - `datapath_ray_intersection.sv`: kernel Q16.16 individual conservado para pruebas y reutilizacion (incluye calculo iterativo de `t_near` y deteccion `arithmetic_error`).
 
@@ -77,3 +77,25 @@ iverilog -g2012 -s tb_batch_datapath_ray_intersection \
   fpga/rtl/src/batch_datapath_ray_intersection.sv \
   fpga/sim/tb_batch_datapath_ray_intersection.sv
 ```
+
+## Quartus Prime
+
+El proyecto de sintesis es `quartus_project/ray_tracing_accel.qsf`; los testbenches se ejecutan por separado y no forman parte de sus fuentes RTL. Desde la raiz de `project_2-Data_Level_Parallelism/`:
+
+```sh
+cd fpga/quartus_project
+quartus_sh --flow compile ray_tracing_accel
+```
+
+El QSF carga `constraints/ray_tracing_accel.sdc` (reloj de 50 MHz) y asigna las señales a pines de la DE1-SoC:
+
+| Senal RTL | Pin DE1-SoC | Uso |
+|---|---|---|
+| `clk_50mhz` | `PIN_AF14` | `CLOCK_50` |
+| `reset_n` | `PIN_AA14` | `KEY[0]`, activo bajo |
+| `heartbeat` | `PIN_V16` | `LEDR[0]` |
+| `busy` | `PIN_W16` | `LEDR[1]` |
+| `done` | `PIN_V17` | `LEDR[2]` |
+| `hit` | `PIN_V18` | `LEDR[3]` |
+
+Las señales externas usan el estandar `3.3-V LVTTL`.

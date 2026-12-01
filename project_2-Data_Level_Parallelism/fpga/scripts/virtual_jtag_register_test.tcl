@@ -103,6 +103,12 @@ proc run_and_check_case {
     case_name expected_hit expected_disc_hi expected_disc_lo
 } {
     write_register 7 6
+    set cleared_status [read_register 7]
+    if {$cleared_status & 0xA} {
+        error [format "%s: could not clear done/protocol_error before start (status 0x%08X)." \
+            $case_name $cleared_status]
+    }
+
     write_register 7 1
 
     set completed 0
@@ -124,8 +130,14 @@ proc run_and_check_case {
 
     set actual_hit [expr {($status & 4) != 0}]
     if {$actual_hit != $expected_hit} {
-        error [format "%s: expected hit=%d, got status 0x%08X." \
-            $case_name $expected_hit $status]
+        set discriminant_lo [read_register 8]
+        set discriminant_hi [read_register 9]
+        set cycles_lo [read_register 10]
+        set cycles_hi [read_register 11]
+        set batch_hit [read_register 38]
+        error [format "%s: expected hit=%d, got status 0x%08X, discriminant=0x%08X%08X, cycles=0x%08X%08X, batch_hit=0x%X." \
+            $case_name $expected_hit $status \
+            $discriminant_hi $discriminant_lo $cycles_hi $cycles_lo $batch_hit]
     }
 
     set discriminant_lo [read_register 8]

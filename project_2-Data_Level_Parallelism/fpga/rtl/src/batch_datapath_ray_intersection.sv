@@ -32,8 +32,12 @@ module batch_datapath_ray_intersection #(
     output logic signed [31:0] batch_t_near [0:RAY_COUNT-1]
 );
 
-    typedef enum logic [2:0] {
+    typedef enum logic [3:0] {
         IDLE,
+        PREP,
+        MULTIPLY,
+        COEFF,
+        DISC_MUL,
         EVAL,
         SQRT,
         SELECT_WINNER,
@@ -46,25 +50,33 @@ module batch_datapath_ray_intersection #(
     logic [7:0] active_count;
     logic [1:0] active_circles;
 
-    logic signed [31:0] ocx [0:CIRCLE_COUNT-1];
-    logic signed [31:0] ocy [0:CIRCLE_COUNT-1];
-    logic signed [63:0] dx_squared;
-    logic signed [63:0] dy_squared;
-    logic signed [63:0] dx_ocx [0:CIRCLE_COUNT-1];
-    logic signed [63:0] dy_ocy [0:CIRCLE_COUNT-1];
-    logic signed [63:0] ocx_squared [0:CIRCLE_COUNT-1];
-    logic signed [63:0] ocy_squared [0:CIRCLE_COUNT-1];
+    logic signed [31:0] prep_dx;
+    logic signed [31:0] prep_dy;
+    logic signed [31:0] prep_ocx [0:CIRCLE_COUNT-1];
+    logic signed [31:0] prep_ocy [0:CIRCLE_COUNT-1];
+    logic signed [31:0] prep_r2 [0:CIRCLE_COUNT-1];
+    logic signed [63:0] dx_squared_reg;
+    logic signed [63:0] dy_squared_reg;
+    logic signed [63:0] dx_ocx_reg [0:CIRCLE_COUNT-1];
+    logic signed [63:0] dy_ocy_reg [0:CIRCLE_COUNT-1];
+    logic signed [63:0] ocx_squared_reg [0:CIRCLE_COUNT-1];
+    logic signed [63:0] ocy_squared_reg [0:CIRCLE_COUNT-1];
     logic signed [64:0] a_sum_q32;
     logic signed [64:0] b_sum_q32 [0:CIRCLE_COUNT-1];
     logic signed [65:0] b_twice_sum_q32 [0:CIRCLE_COUNT-1];
     logic signed [64:0] c_sum_q32 [0:CIRCLE_COUNT-1];
-    logic signed [63:0] a_q16 [0:CIRCLE_COUNT-1];
-    logic signed [63:0] b_q16 [0:CIRCLE_COUNT-1];
-    logic signed [63:0] c_q16 [0:CIRCLE_COUNT-1];
-    logic signed [127:0] a_extended [0:CIRCLE_COUNT-1];
+    logic signed [63:0] a_q16_next;
+    logic signed [63:0] b_q16_next [0:CIRCLE_COUNT-1];
+    logic signed [63:0] c_q16_next [0:CIRCLE_COUNT-1];
+    logic signed [63:0] a_q16_stage;
+    logic signed [63:0] b_q16_stage [0:CIRCLE_COUNT-1];
+    logic signed [63:0] c_q16_stage [0:CIRCLE_COUNT-1];
+    logic signed [127:0] a_extended;
     logic signed [127:0] b_extended [0:CIRCLE_COUNT-1];
     logic signed [127:0] c_extended [0:CIRCLE_COUNT-1];
     logic signed [127:0] delta_full [0:CIRCLE_COUNT-1];
+    logic signed [127:0] b_squared_reg [0:CIRCLE_COUNT-1];
+    logic signed [127:0] ac_product_reg [0:CIRCLE_COUNT-1];
     logic delta_fits_64 [0:CIRCLE_COUNT-1];
     logic circle_hit_cand [0:CIRCLE_COUNT-1];
     logic signed [63:0] best_delta;
@@ -119,39 +131,30 @@ module batch_datapath_ray_intersection #(
     always_comb begin
         active_circles = (scene_count == 2'd0) ? 2'd1 :
                          ((scene_count > CIRCLE_COUNT) ? CIRCLE_COUNT[1:0] : scene_count);
-        dx_squared = $signed(ray_dx[ray_index]) * $signed(ray_dx[ray_index]);
-        dy_squared = $signed(ray_dy[ray_index]) * $signed(ray_dy[ray_index]);
-        a_sum_q32 = {dx_squared[63], dx_squared} + {dy_squared[63], dy_squared};
+        a_sum_q32 = {dx_squared_reg[63], dx_squared_reg} +
+                    {dy_squared_reg[63], dy_squared_reg};
+        a_q16_next = $signed(a_sum_q32) >>> 16;
+        a_extended = {{64{a_q16_stage[63]}}, a_q16_stage};
 
         best_delta = 64'sd0;
         ray_hit_any = 1'b0;
 
         for (ci = 0; ci < CIRCLE_COUNT; ci = ci + 1) begin
-            ocx[ci] = $signed(ray_ox[ray_index]) - $signed(scene_cx[ci]);
-            ocy[ci] = $signed(ray_oy[ray_index]) - $signed(scene_cy[ci]);
-            dx_ocx[ci] = $signed(ray_dx[ray_index]) * $signed(ocx[ci]);
-            dy_ocy[ci] = $signed(ray_dy[ray_index]) * $signed(ocy[ci]);
-            ocx_squared[ci] = $signed(ocx[ci]) * $signed(ocx[ci]);
-            ocy_squared[ci] = $signed(ocy[ci]) * $signed(ocy[ci]);
-
-            b_sum_q32[ci] = {dx_ocx[ci][63], dx_ocx[ci]} + {dy_ocy[ci][63], dy_ocy[ci]};
+            b_sum_q32[ci] = {dx_ocx_reg[ci][63], dx_ocx_reg[ci]} +
+                            {dy_ocy_reg[ci][63], dy_ocy_reg[ci]};
             b_twice_sum_q32[ci] = {b_sum_q32[ci], 1'b0};
-            c_sum_q32[ci] = {ocx_squared[ci][63], ocx_squared[ci]} + {ocy_squared[ci][63], ocy_squared[ci]};
+            c_sum_q32[ci] = {ocx_squared_reg[ci][63], ocx_squared_reg[ci]} +
+                            {ocy_squared_reg[ci][63], ocy_squared_reg[ci]};
 
-            a_q16[ci] = $signed(a_sum_q32) >>> 16;
-            b_q16[ci] = $signed(b_twice_sum_q32[ci]) >>> 16;
-            c_q16[ci] = ($signed(c_sum_q32[ci]) >>> 16) - $signed(scene_r2[ci]);
+            b_q16_next[ci] = $signed(b_twice_sum_q32[ci]) >>> 16;
+            c_q16_next[ci] = ($signed(c_sum_q32[ci]) >>> 16) - $signed(prep_r2[ci]);
+            b_extended[ci] = {{64{b_q16_stage[ci][63]}}, b_q16_stage[ci]};
+            c_extended[ci] = {{64{c_q16_stage[ci][63]}}, c_q16_stage[ci]};
 
-            a_extended[ci] = {{64{a_q16[ci][63]}}, a_q16[ci]};
-            b_extended[ci] = {{64{b_q16[ci][63]}}, b_q16[ci]};
-            c_extended[ci] = {{64{c_q16[ci][63]}}, c_q16[ci]};
-
-            delta_full[ci] =
-                (b_extended[ci] * b_extended[ci])
-                - ((a_extended[ci] * c_extended[ci]) <<< 2);
+            delta_full[ci] = b_squared_reg[ci] - (ac_product_reg[ci] <<< 2);
             delta_fits_64[ci] = (delta_full[ci][127:64] == {64{delta_full[ci][63]}});
-            circle_hit_cand[ci] = (a_q16[ci] > 0) && (delta_full[ci] >= 0) &&
-                                  (b_q16[ci] < 0) && (c_q16[ci] > 0);
+            circle_hit_cand[ci] = (a_q16_stage > 0) && (delta_full[ci] >= 0) &&
+                                  (b_q16_stage[ci] < 0) && (c_q16_stage[ci] > 0);
 
             if (ci < active_circles) begin
                 if (ci == 0)
@@ -227,6 +230,11 @@ module batch_datapath_ray_intersection #(
             active_count <= 8'd0;
             batch_hit <= '0;
             a_q16_reg <= '0;
+            prep_dx <= '0;
+            prep_dy <= '0;
+            dx_squared_reg <= '0;
+            dy_squared_reg <= '0;
+            a_q16_stage <= '0;
             winner_circle_reg <= 2'd3;
             sqrt_iteration <= '0;
             division_dividend <= '0;
@@ -235,6 +243,17 @@ module batch_datapath_ray_intersection #(
             division_quotient <= '0;
             division_iteration <= '0;
             for (ri = 0; ri < CIRCLE_COUNT; ri = ri + 1) begin
+                prep_ocx[ri] <= '0;
+                prep_ocy[ri] <= '0;
+                prep_r2[ri] <= '0;
+                dx_ocx_reg[ri] <= '0;
+                dy_ocy_reg[ri] <= '0;
+                ocx_squared_reg[ri] <= '0;
+                ocy_squared_reg[ri] <= '0;
+                b_q16_stage[ri] <= '0;
+                c_q16_stage[ri] <= '0;
+                b_squared_reg[ri] <= '0;
+                ac_product_reg[ri] <= '0;
                 b_q16_reg[ri] <= '0;
                 cand_hit_reg[ri] <= 1'b0;
                 sqrt_operand[ri] <= '0;
@@ -263,8 +282,48 @@ module batch_datapath_ray_intersection #(
                             batch_t_near[ri] <= 32'sd0;
                         end
                         busy <= 1'b1;
-                        state <= EVAL;
+                        state <= PREP;
                     end
+                end
+
+                PREP: begin
+                    prep_dx <= ray_dx[ray_index];
+                    prep_dy <= ray_dy[ray_index];
+                    for (ri = 0; ri < CIRCLE_COUNT; ri = ri + 1) begin
+                        prep_ocx[ri] <= $signed(ray_ox[ray_index]) - $signed(scene_cx[ri]);
+                        prep_ocy[ri] <= $signed(ray_oy[ray_index]) - $signed(scene_cy[ri]);
+                        prep_r2[ri] <= scene_r2[ri];
+                    end
+                    state <= MULTIPLY;
+                end
+
+                MULTIPLY: begin
+                    dx_squared_reg <= $signed(prep_dx) * $signed(prep_dx);
+                    dy_squared_reg <= $signed(prep_dy) * $signed(prep_dy);
+                    for (ri = 0; ri < CIRCLE_COUNT; ri = ri + 1) begin
+                        dx_ocx_reg[ri] <= $signed(prep_dx) * $signed(prep_ocx[ri]);
+                        dy_ocy_reg[ri] <= $signed(prep_dy) * $signed(prep_ocy[ri]);
+                        ocx_squared_reg[ri] <= $signed(prep_ocx[ri]) * $signed(prep_ocx[ri]);
+                        ocy_squared_reg[ri] <= $signed(prep_ocy[ri]) * $signed(prep_ocy[ri]);
+                    end
+                    state <= COEFF;
+                end
+
+                COEFF: begin
+                    a_q16_stage <= a_q16_next;
+                    for (ri = 0; ri < CIRCLE_COUNT; ri = ri + 1) begin
+                        b_q16_stage[ri] <= b_q16_next[ri];
+                        c_q16_stage[ri] <= c_q16_next[ri];
+                    end
+                    state <= DISC_MUL;
+                end
+
+                DISC_MUL: begin
+                    for (ri = 0; ri < CIRCLE_COUNT; ri = ri + 1) begin
+                        b_squared_reg[ri] <= b_extended[ri] * b_extended[ri];
+                        ac_product_reg[ri] <= a_extended * c_extended[ri];
+                    end
+                    state <= EVAL;
                 end
 
                 EVAL: begin
@@ -279,12 +338,14 @@ module batch_datapath_ray_intersection #(
                             batch_t_near[ray_index] <= 32'sd0;
                             if (ray_index + 1 == active_count)
                                 state <= FINISH;
-                            else
+                            else begin
                                 ray_index <= ray_index + 1'b1;
+                                state <= PREP;
+                            end
                         end else begin
-                            a_q16_reg <= a_q16[0];
+                            a_q16_reg <= a_q16_stage;
                             for (ri = 0; ri < CIRCLE_COUNT; ri = ri + 1) begin
-                                b_q16_reg[ri] <= b_q16[ri];
+                                b_q16_reg[ri] <= b_q16_stage[ri];
                                 cand_hit_reg[ri] <= (ri < active_circles) &&
                                                     circle_hit_cand[ri] &&
                                                     delta_fits_64[ri];
@@ -331,7 +392,7 @@ module batch_datapath_ray_intersection #(
                             state <= FINISH;
                         else begin
                             ray_index <= ray_index + 1'b1;
-                            state <= EVAL;
+                            state <= PREP;
                         end
                     end
                 end
@@ -356,7 +417,7 @@ module batch_datapath_ray_intersection #(
                             state <= FINISH;
                         else begin
                             ray_index <= ray_index + 1'b1;
-                            state <= EVAL;
+                            state <= PREP;
                         end
                     end else begin
                         division_iteration <= division_iteration + 1'b1;
