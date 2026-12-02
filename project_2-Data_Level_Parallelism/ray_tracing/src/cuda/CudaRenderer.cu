@@ -174,6 +174,22 @@ void CudaRenderer::set_camera_pos(const Vector2& pos) {
     camera_pos_ = pos;
 }
 
+std::size_t CudaRenderer::get_parallelism_units() const {
+    int device = 0;
+    check_cuda(cudaGetDevice(&device), "cudaGetDevice");
+    cudaDeviceProp properties{};
+    check_cuda(cudaGetDeviceProperties(&properties, device), "cudaGetDeviceProperties");
+    return static_cast<std::size_t>(properties.multiProcessorCount);
+}
+
+std::string CudaRenderer::get_device_name() const {
+    int device = 0;
+    check_cuda(cudaGetDevice(&device), "cudaGetDevice");
+    cudaDeviceProp properties{};
+    check_cuda(cudaGetDeviceProperties(&properties, device), "cudaGetDeviceProperties");
+    return properties.name;
+}
+
 std::vector<Vector3> CudaRenderer::render_frame() {
     last_timings_ = {};
     const int width = constants::IMAGE_WIDTH;

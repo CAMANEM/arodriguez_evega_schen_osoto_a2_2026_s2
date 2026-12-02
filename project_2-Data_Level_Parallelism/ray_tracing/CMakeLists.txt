@@ -11,6 +11,7 @@ set(SIMD_SRC src/core/SimdRenderer.cpp)
 set(CUDA_SRC src/cuda/CudaRenderer.cu)
 set(CUDA_TEST_SRC tests/correctness/cuda_renderer_test.cu)
 set(RT_SRC
+    src/core/FpgaIsaBackend.cpp
     src/core/FpgaRenderer.cpp
     src/core/SequentialRenderer.cpp
     ${SIMD_SRC}
@@ -54,6 +55,14 @@ if(DLP_ENABLE_CUDA)
 endif()
 
 if(BUILD_TESTING)
+    add_executable(benchmark_metrics_test
+        tests/correctness/benchmark_metrics_test.cpp
+    )
+    target_include_directories(benchmark_metrics_test PRIVATE
+        ${CMAKE_SOURCE_DIR}/shared/include
+    )
+    add_test(NAME benchmark_metrics_correctness COMMAND benchmark_metrics_test)
+
     add_executable(simd_correctness_test
         tests/correctness/simd_renderer_test.cpp
         src/core/SequentialRenderer.cpp
@@ -67,11 +76,15 @@ if(BUILD_TESTING)
 
     add_executable(fpga_renderer_test
         tests/correctness/fpga_renderer_test.cpp
+        src/core/FpgaIsaBackend.cpp
         src/core/FpgaRenderer.cpp
     )
     target_include_directories(fpga_renderer_test PRIVATE
         ${CMAKE_SOURCE_DIR}/shared/include
         ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+    target_compile_definitions(fpga_renderer_test PRIVATE
+        DLP_ISA_SVH_PATH="${CMAKE_SOURCE_DIR}/fpga/isa/isa_opcodes.svh"
     )
     add_test(NAME fpga_renderer_correctness COMMAND fpga_renderer_test)
 

@@ -13,4 +13,5 @@ class SequentialRenderer : public IRenderer {
 public:
     std::vector<Vector3> render_frame() override;
     std::string          get_model_name() const override { return "sequential"; }
+    std::string get_parallelism_unit() const override { return "serial ray worker"; }
 };

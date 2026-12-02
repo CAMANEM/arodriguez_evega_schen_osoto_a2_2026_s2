@@ -40,6 +40,15 @@ public:
      */
     const CudaRenderTimings& last_timings() const { return last_timings_; }
 
+    /** @return Número de multiprocesadores de la GPU activa. */
+    std::size_t get_parallelism_units() const override;
+
+    /** @return Nombre del dispositivo CUDA activo. */
+    std::string get_device_name() const;
+
+    /** @return Unidad usada para eficiencia CUDA. */
+    std::string get_parallelism_unit() const override { return "GPU multiprocessors"; }
+
     /**
      * @brief Obtiene el identificador de esta estrategia.
      * @return El nombre "cuda".

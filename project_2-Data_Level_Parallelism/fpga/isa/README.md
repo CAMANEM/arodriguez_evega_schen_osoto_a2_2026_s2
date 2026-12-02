@@ -27,8 +27,9 @@ El enlace host-FPGA opera en dos capas complementarias:
 | `IR_READ_REQUEST` | `3'b101` | Host → FPGA | 32 bits (dummy `0`) | Si `mailbox_ready == 1`, solicita lectura del registro `selected_address_tck` hacia `readback_system`. |
 
 2. **Capa ISA mínima (`isa_opcodes.svh` + `REG_ISA_COMMAND`)**:
-   - El driver host C++ implementa las instrucciones como secuencias validadas de transacciones Virtual JTAG sobre el banco de registros `0..52`; no transmite opcodes en lugar de las direcciones de registro.
-   - El RTL también acepta códigos de 8 bits en `REG_ISA_COMMAND` (`52`). `CFG_BATCH` configura el tamaño y `START` inicia el cálculo; `LOAD_SCENE`, `LOAD_RAYS`, `READ_STATUS` y `READ_OUT` solo registran `last_isa_opcode` en ese registro. Para transferir datos y consultar resultados, el host usa las direcciones de registro enumeradas abajo.
+   - El host C++ emite cada instrucción como una escritura al registro `REG_ISA_COMMAND` (`52`), dentro de una única sesión Quartus STP por frame. Los datos se transfieren por las direcciones de registro asociadas; el opcode no sustituye al transporte de palabras de datos.
+   - En el RTL, `CFG_BATCH` configura el tamaño y `EXEC_BATCH` inicia el cálculo. `LOAD_SCENE`, `LOAD_RAYS`, `READ_STATUS` y `READ_OUT` registran `last_isa_opcode`; sus datos/lecturas se realizan mediante los registros asociados. Durante `busy`, el host consulta directamente `REG_STATUS` porque una escritura de opcode se rechazaría como escritura ocupada. Tras `DONE`, emite `READ_STATUS` y `READ_OUT` de forma explícita.
+   - `FpgaRenderer` prepara el mismo flujo tipado para `JTagBackend` y `MockBackend`. El mock valida el rango Q16.16, los lotes y la reconstrucción row-major sin Quartus ni placa. El test compara los valores de `FpgaIsaOpcode` con las macros de este archivo.
 
 ---
 
@@ -97,3 +98,25 @@ Al reset (`reset_n = 0`), la FPGA inicializa `scene_count = 3` con los tres cír
 | `52` | `REG_ISA_COMMAND` | R/W | `[31:8]` arg, `[7:0]` opcode | Ejecuta o registra opcodes ISA (`0x01..0x06`); la lectura retorna `{24'd0, last_isa_opcode}`. |
 
 > Cualquier lectura o escritura a una dirección `> 52` activa `protocol_error` (`REG_STATUS[3] = 1`).
+
+## 4. Secuencia generada por el host C++
+
+Cada frame se agrupa en un flujo de instrucciones semánticas. Para cada lote, el orden es:
+
+```text
+LOAD_SCENE (una vez; opcode 01 + escena en 29..37)
+por cada lote:
+  LOAD_RAYS (opcode 02 + rayos activos en 13..28)
+  CFG_BATCH (opcode 06 + batch_size en [15:8])
+  EXEC_BATCH (opcode 03, tras limpiar REG_CONTROL con 06)
+  READ_STATUS (opcode 04 + REG_STATUS y ciclos 10..11)
+  READ_OUT (opcode 05 + nibbles de ganador en 47)
+```
+
+`CFG_BATCH` y `EXEC_BATCH` llevan su argumento/opcode en la misma escritura de 32 bits a `52`. El host comprueba que la configuración devuelta en `12` coincide, rechaza `busy` y `protocol_error`, limpia las banderas previas antes de iniciar, y aplica timeout independiente para mailbox y cálculo. `READ_STATUS` y `READ_OUT` son escrituras opcode seguidas por las lecturas a los registros de datos.
+
+El backend JTAG serializa el flujo en un solo proceso `quartus_stp` y una sola apertura/bloqueo del dispositivo por frame, no ejecuta un proceso por instrucción. La interfaz C++ y el modo mock no incluyen ni enlazan bibliotecas propietarias de Quartus.
+
+## 5. Validación ejecutada
+
+El 2026-12-02, la prueba física `virtual_jtag_register_test.tcl` pasó en la DE1-SoC, incluidos `CFG_BATCH`, `EXEC_BATCH`, resultados exactos del lote de cuatro rayos y rechazo de tamaños inválidos. Después, `rt_benchmark --model all --include-fpga --width 17 --height 19 --runs 1 --warmup 0` ejecutó la ruta de instrucciones C++/JTAG y verificó igualdad RGB exacta entre sequential, SIMD y FPGA para los 323 píxeles. La sesión FPGA midió 23861 ciclos internos y 2685 ms de latencia de transporte.

@@ -1,6 +1,7 @@
 #pragma once
 #include <cmath>
 #include <limits>
+#include <stdexcept>
 #include <vector>
 
 namespace dlp {
@@ -24,6 +25,8 @@ struct RunStats {
         s.runs = static_cast<int>(times.size());
         double sum = 0.0;
         for (double t : times) {
+            if (!std::isfinite(t) || t <= 0.0)
+                throw std::invalid_argument("run times must be finite and positive");
             sum += t;
             if (t < s.min_s) s.min_s = t;
             if (t > s.max_s) s.max_s = t;
@@ -39,12 +42,18 @@ struct RunStats {
 
     /** @brief Speedup frente al baseline secuencial (1.0 si es el propio baseline). */
     double speedup(double seq_mean_s) const {
-        return (seq_mean_s > 0.0 && mean_s > 0.0) ? seq_mean_s / mean_s : 1.0;
+        if (!std::isfinite(seq_mean_s) || seq_mean_s <= 0.0 ||
+            !std::isfinite(mean_s) || mean_s <= 0.0)
+            return std::numeric_limits<double>::quiet_NaN();
+        return seq_mean_s / mean_s;
     }
 
     /** @brief Eficiencia paralela: speedup / workers (1.0 para el baseline). */
-    double efficiency(double seq_mean_s, int workers) const {
-        return workers > 0 ? speedup(seq_mean_s) / workers : 0.0;
+    double efficiency(double seq_mean_s, std::size_t workers) const {
+        const double measured_speedup = speedup(seq_mean_s);
+        if (workers == 0 || !std::isfinite(measured_speedup))
+            return std::numeric_limits<double>::quiet_NaN();
+        return measured_speedup / static_cast<double>(workers);
     }
 };
 

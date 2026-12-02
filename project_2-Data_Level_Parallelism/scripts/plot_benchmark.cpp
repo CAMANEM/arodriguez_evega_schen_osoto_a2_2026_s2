@@ -76,7 +76,6 @@ Benchmark read_benchmark(const std::string& path, const std::string& expected_mo
     const std::size_t time_column = column("wall_time_s");
 
     Benchmark benchmark;
-    benchmark.model = expected_model;
     while (std::getline(file, line)) {
         if (line.empty() || line[0] == '#')
             break;
@@ -85,7 +84,7 @@ Benchmark read_benchmark(const std::string& path, const std::string& expected_mo
             std::max(std::max(model_column, rays_column), std::max(run_column, time_column));
         if (fields.size() <= largest_column)
             throw std::runtime_error("malformed benchmark CSV row in: " + path);
-        if (fields[model_column] != expected_model)
+        if (!expected_model.empty() && fields[model_column] != expected_model)
             throw std::runtime_error("expected model '" + expected_model + "' in: " + path);
 
         const int rays = parse_int(fields[rays_column], "rays");
@@ -95,6 +94,11 @@ Benchmark read_benchmark(const std::string& path, const std::string& expected_mo
             throw std::runtime_error("rays and run numbers must be positive in: " + path);
         if (benchmark.rays != 0 && benchmark.rays != rays)
             throw std::runtime_error("ray count changes within benchmark CSV: " + path);
+
+        if (benchmark.model.empty())
+            benchmark.model = fields[model_column];
+        else if (benchmark.model != fields[model_column])
+            throw std::runtime_error("model changes within benchmark CSV: " + path);
 
         benchmark.rays = rays;
         benchmark.samples.push_back({run, seconds});
@@ -147,16 +151,14 @@ void draw_series(std::ofstream& svg, const Benchmark& benchmark,
     }
 }
 
-void write_plot(const std::string& path,
-                const Benchmark& sequential,
-                const Benchmark& simd) {
-    if (sequential.rays != simd.rays)
-        throw std::runtime_error("CSV files have different ray counts; cannot compare them");
-
+void write_plot(const std::string& path, const std::vector<Benchmark>& benchmarks) {
     int max_run = 1;
     double max_milliseconds = 0.0;
-    for (const Benchmark* benchmark : {&sequential, &simd}) {
-        for (const Sample& sample : benchmark->samples) {
+    const int rays = benchmarks.front().rays;
+    for (const Benchmark& benchmark : benchmarks) {
+        if (benchmark.rays != rays)
+            throw std::runtime_error("CSV files have different ray counts; cannot compare them");
+        for (const Sample& sample : benchmark.samples) {
             max_run = std::max(max_run, sample.run);
             max_milliseconds = std::max(max_milliseconds, sample.seconds * 1000.0);
         }
@@ -166,9 +168,13 @@ void write_plot(const std::string& path,
     constexpr double svg_width = 1000.0;
     constexpr double svg_height = 620.0;
     constexpr double left = 95.0;
-    constexpr double top = 100.0;
+    constexpr double top = 110.0;
     constexpr double plot_width = 830.0;
-    constexpr double plot_height = 410.0;
+    constexpr double plot_height = 400.0;
+    const std::vector<std::string> colors = {
+        "#4C72B0", "#DD8452", "#55A868", "#C44E52",
+        "#8172B3", "#937860", "#DA8BC3", "#8C8C8C"
+    };
 
     const std::filesystem::path output(path);
     if (output.has_parent_path())
@@ -184,10 +190,10 @@ void write_plot(const std::string& path,
         << "<rect width=\"100%\" height=\"100%\" fill=\"white\"/>\n"
         << "<text x=\"500\" y=\"38\" text-anchor=\"middle\" "
         << "font-family=\"sans-serif\" font-size=\"24\" font-weight=\"bold\">"
-        << "Tiempo por frame: secuencial vs SIMD</text>\n"
+        << "Tiempo por frame: comparación de modelos</text>\n"
         << "<text x=\"500\" y=\"66\" text-anchor=\"middle\" "
         << "font-family=\"sans-serif\" font-size=\"14\">"
-        << sequential.rays << " rayos por frame</text>\n";
+        << rays << " rayos por frame</text>\n";
 
     for (int tick = 0; tick <= 5; ++tick) {
         const double value = max_milliseconds * tick / 5.0;
@@ -226,23 +232,24 @@ void write_plot(const std::string& path,
         << "font-family=\"sans-serif\" font-size=\"15\" "
         << "transform=\"rotate(-90 25 305)\">Tiempo por frame (ms)</text>\n";
 
-    draw_series(svg, sequential, "#4C72B0", max_run, max_milliseconds,
-                left, top, plot_width, plot_height);
-    draw_series(svg, simd, "#DD8452", max_run, max_milliseconds,
-                left, top, plot_width, plot_height);
-
     const double legend_y = 90.0;
-    svg << "<line x1=\"320\" y1=\"" << legend_y << "\" x2=\"350\" y2=\"" << legend_y
-        << "\" stroke=\"#4C72B0\" stroke-width=\"2\"/>\n"
-        << "<text x=\"358\" y=\"" << legend_y + 5
-        << "\" font-family=\"sans-serif\" font-size=\"13\">sequential (media "
-        << fixed(sequential.mean_seconds() * 1000.0, 4) << " ms)</text>\n"
-        << "<line x1=\"600\" y1=\"" << legend_y << "\" x2=\"630\" y2=\"" << legend_y
-        << "\" stroke=\"#DD8452\" stroke-width=\"2\"/>\n"
-        << "<text x=\"638\" y=\"" << legend_y + 5
-        << "\" font-family=\"sans-serif\" font-size=\"13\">simd (media "
-        << fixed(simd.mean_seconds() * 1000.0, 4) << " ms)</text>\n"
-        << "</svg>\n";
+    const double legend_step = 900.0 / benchmarks.size();
+    for (std::size_t index = 0; index < benchmarks.size(); ++index) {
+        const Benchmark& benchmark = benchmarks[index];
+        const std::string& color = colors[index % colors.size()];
+        draw_series(svg, benchmark, color, max_run, max_milliseconds,
+                    left, top, plot_width, plot_height);
+
+        const double legend_x = 55.0 + index * legend_step;
+        svg << "<line x1=\"" << legend_x << "\" y1=\"" << legend_y
+            << "\" x2=\"" << legend_x + 22 << "\" y2=\"" << legend_y
+            << "\" stroke=\"" << color << "\" stroke-width=\"2\"/>\n"
+            << "<text x=\"" << legend_x + 28 << "\" y=\"" << legend_y + 5
+            << "\" font-family=\"sans-serif\" font-size=\"12\">"
+            << benchmark.model << " (" << fixed(benchmark.mean_seconds() * 1000.0, 3)
+            << " ms)</text>\n";
+    }
+    svg << "</svg>\n";
     if (!svg)
         throw std::runtime_error("failed while writing SVG plot: " + path);
 }
@@ -250,21 +257,40 @@ void write_plot(const std::string& path,
 } // namespace
 
 int main(int argc, char* argv[]) {
-    if (argc < 3 || argc > 4) {
-        std::cerr << "Usage: plot_benchmark <sequential.csv> <simd.csv> [output.svg]\n";
-        return 2;
-    }
-
     try {
-        const std::string output =
-            argc == 4 ? argv[3] : "results/plots/benchmark_times.svg";
-        const Benchmark sequential = read_benchmark(argv[1], "sequential");
-        const Benchmark simd = read_benchmark(argv[2], "simd");
-        write_plot(output, sequential, simd);
+        std::string output = "results/plots/benchmark_times.svg";
+        std::vector<std::string> input_paths;
+        for (int index = 1; index < argc; ++index) {
+            const std::string argument = argv[index];
+            if (argument == "--output" && index + 1 < argc) {
+                output = argv[++index];
+            } else {
+                input_paths.push_back(argument);
+            }
+        }
 
-        std::cout << "Plot: " << output << '\n'
-                  << "Runs: sequential=" << sequential.samples.size()
-                  << ", simd=" << simd.samples.size() << '\n';
+        if (input_paths.size() >= 3 &&
+            std::filesystem::path(input_paths.back()).extension() == ".svg") {
+            if (output != "results/plots/benchmark_times.svg")
+                throw std::runtime_error("output specified both positionally and with --output");
+            output = input_paths.back();
+            input_paths.pop_back();
+        }
+        if (input_paths.size() < 2) {
+            std::cerr << "Usage: plot_benchmark [--output output.svg] <model.csv> <model.csv> [model.csv ...]\n";
+            return 2;
+        }
+
+        std::vector<Benchmark> benchmarks;
+        benchmarks.reserve(input_paths.size());
+        for (const std::string& input_path : input_paths)
+            benchmarks.push_back(read_benchmark(input_path, ""));
+        write_plot(output, benchmarks);
+
+        std::cout << "Plot: " << output << '\n' << "Runs:";
+        for (const Benchmark& benchmark : benchmarks)
+            std::cout << ' ' << benchmark.model << '=' << benchmark.samples.size();
+        std::cout << '\n';
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "Error: " << error.what() << '\n';

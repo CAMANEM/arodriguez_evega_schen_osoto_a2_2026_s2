@@ -2,6 +2,7 @@
 #include "geometry/PixelKernel.h"
 #include "geometry/Vector2.h"
 #include "geometry/Vector3.h"
+#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -23,6 +24,12 @@ public:
 
     /** @return Nombre del modelo, e.g. "sequential", "simd", "cuda", "fpga". */
     virtual std::string get_model_name() const = 0;
+
+    /** @return Número de unidades de paralelismo efectivo del modelo. */
+    virtual std::size_t get_parallelism_units() const { return 1; }
+
+    /** @return Unidad usada para interpretar get_parallelism_units(). */
+    virtual std::string get_parallelism_unit() const { return "ray lane"; }
 
     /** @brief Establece la posición de cámara 2D para el siguiente render_frame(). */
     virtual void set_camera_pos(const Vector2& pos) { pixel_kernel_.set_camera_pos(pos); }
