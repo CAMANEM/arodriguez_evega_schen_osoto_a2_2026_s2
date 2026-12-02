@@ -41,4 +41,54 @@ include(CTest)
 add_subdirectory(ray_tracing)
 add_executable(plot_benchmark scripts/plot_benchmark.cpp)
 
+execute_process(
+    COMMAND git rev-parse --short HEAD
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    OUTPUT_VARIABLE DLP_GIT_REVISION
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    ERROR_QUIET
+)
+if(NOT DLP_GIT_REVISION)
+    set(DLP_GIT_REVISION "unknown")
+endif()
+
+execute_process(
+    COMMAND git status --porcelain
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    OUTPUT_VARIABLE DLP_GIT_STATUS
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    ERROR_QUIET
+)
+if(DLP_GIT_STATUS)
+    set(DLP_GIT_DIRTY "true")
+else()
+    set(DLP_GIT_DIRTY "false")
+endif()
+
+if(CMAKE_BUILD_TYPE)
+    set(DLP_RECORDED_BUILD_TYPE ${CMAKE_BUILD_TYPE})
+else()
+    set(DLP_RECORDED_BUILD_TYPE "unspecified")
+endif()
+set(DLP_RECORDED_BUILD_FLAGS "SIMD=AVX2")
+if(CMAKE_BUILD_TYPE STREQUAL "Release")
+    string(APPEND DLP_RECORDED_BUILD_FLAGS ";CXX=-O3 -march=native")
+endif()
+if(DLP_ENABLE_CUDA)
+    string(APPEND DLP_RECORDED_BUILD_FLAGS ";CUDA=sm_${DLP_CUDA_ARCHITECTURE} --fmad=false")
+    set(DLP_RECORDED_CUDA_ARCH "sm_${DLP_CUDA_ARCHITECTURE}")
+else()
+    set(DLP_RECORDED_CUDA_ARCH "not-built")
+endif()
+string(REPLACE ";" " | " DLP_RECORDED_BUILD_FLAGS "${DLP_RECORDED_BUILD_FLAGS}")
+target_compile_definitions(rt_benchmark PRIVATE
+    DLP_GIT_REVISION="${DLP_GIT_REVISION}"
+    DLP_GIT_DIRTY="${DLP_GIT_DIRTY}"
+    DLP_COMPILER_ID="${CMAKE_CXX_COMPILER_ID}"
+    DLP_COMPILER_VERSION="${CMAKE_CXX_COMPILER_VERSION}"
+    DLP_BUILD_TYPE="${DLP_RECORDED_BUILD_TYPE}"
+    DLP_BUILD_FLAGS="${DLP_RECORDED_BUILD_FLAGS}"
+    DLP_CUDA_ARCH="${DLP_RECORDED_CUDA_ARCH}"
+)
+
 message(STATUS "dlp_p2 targets: rt_benchmark")

@@ -1,50 +1,19 @@
 #pragma once
 
+#include "core/strategies/FpgaIsaBackend.h"
 #include "core/strategies/IRenderer.h"
 
 #include <chrono>
 #include <cstdint>
-#include <stdexcept>
+#include <memory>
 #include <string>
 #include <vector>
 
-/** @brief Códigos de error reportados por el puente host-FPGA. */
-enum class FpgaErrorCode {
-    /** @brief Entrada no representable en Q16.16 o timeout no positivo. */
-    InvalidInput,
-    /** @brief No se detectó USB-Blaster o dispositivo FPGA 5CSE. */
-    HardwareUnavailable,
-    /** @brief El mailbox Virtual JTAG no respondió dentro del timeout. */
-    MailboxTimeout,
-    /** @brief El acelerador no completó el lote dentro del timeout. */
-    AcceleratorTimeout,
-    /** @brief El RTL reportó protocol_error o un índice de círculo inválido. */
-    ProtocolError,
-    /** @brief Falló Quartus STP, el transporte o el formato de respuesta. */
-    TransportError
-};
-
 /**
- * @brief Excepción del renderer FPGA que conserva un código de error estable.
- */
-class FpgaRendererError : public std::runtime_error {
-public:
-    /** @brief Construye el error con su código y diagnóstico legible. */
-    FpgaRendererError(FpgaErrorCode code, const std::string& message);
-
-    /** @return Código categórico del fallo FPGA. */
-    FpgaErrorCode code() const noexcept;
-
-private:
-    FpgaErrorCode code_;
-};
-
-/**
- * @brief Renderer que transmite rayos por Virtual JTAG y recupera colores FPGA.
+ * @brief Renderer que emite instrucciones ISA y recupera colores FPGA.
  *
- * Usa `quartus_stp -t` para ejecutar un frame completo en una sola sesión JTAG.
- * La ruta del ejecutable puede indicarse en el constructor o en
- * `DLP_QUARTUS_STP`; el valor predeterminado es `quartus_stp`.
+ * Usa una sesión Quartus STP por frame con el backend predeterminado, o permite
+ * inyectar un backend mock para ejecutar y probar el flujo sin FPGA.
  */
 class FpgaRenderer : public IRenderer {
 public:
@@ -57,11 +26,22 @@ public:
         std::string quartus_stp = {},
         std::chrono::milliseconds timeout = std::chrono::seconds(30));
 
+    /** @brief Crea el renderer con un backend ISA inyectado. */
+    explicit FpgaRenderer(
+        std::shared_ptr<FpgaIsaBackend> backend,
+        std::chrono::milliseconds timeout = std::chrono::seconds(30));
+
     /** @brief Renderiza el frame row-major en lotes JTAG de hasta cuatro rayos. */
     std::vector<Vector3> render_frame() override;
 
     /** @return Identificador del renderer FPGA. */
     std::string get_model_name() const override;
+
+    /** @return El datapath procesa un rayo a la vez; el lote no es concurrencia. */
+    std::size_t get_parallelism_units() const override { return 1; }
+
+    /** @return Unidad usada para interpretar el grado de paralelismo FPGA. */
+    std::string get_parallelism_unit() const override { return "sequential ray lane"; }
 
     /** @brief Actualiza la cámara usada para construir los rayos del siguiente frame. */
     void set_camera_pos(const Vector2& pos) override;
@@ -73,10 +53,9 @@ public:
     std::uint64_t last_hardware_cycles() const noexcept;
 
 private:
-    std::string quartus_stp_;
+    std::shared_ptr<FpgaIsaBackend> backend_;
     std::chrono::milliseconds timeout_;
     Vector2 camera_pos_;
-    bool scene_loaded_ = false;
     double last_jtag_latency_ms_ = 0.0;
     std::uint64_t last_hardware_cycles_ = 0;
 };

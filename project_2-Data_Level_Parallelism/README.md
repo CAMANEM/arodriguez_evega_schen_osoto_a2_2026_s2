@@ -99,34 +99,75 @@ La estrategia `fpga` requiere una DE1-SoC conectada por USB-Blaster y
 El renderer envía el frame en lotes row-major de hasta cuatro rayos mediante
 Virtual JTAG, informa por separado la latencia de transporte y los ciclos
 internos acumulados, y recupera el índice del círculo ganador para reconstruir
-el color RGB. No se incluye FPGA en `--model all`, ya que requiere hardware
-externo; ejecútala explícitamente con `--model fpga`.
+el color RGB. Por defecto FPGA se excluye de `--model all` porque requiere una
+DE1-SoC conectada. Para incluirlo en la comparación común con baseline y
+verificación RGB, usa `--model all --include-fpga`; para ejecutarlo solo, usa
+`--model fpga`.
+
+La prueba física de JTAG y opcodes se ejecuta con Quartus STP:
+
+```bash
+quartus_stp -t fpga/scripts/virtual_jtag_register_test.tcl
+```
+
+Para repetir el frame FPGA/CPU/SIMD/CUDA archivado, desde la raíz del proyecto:
+
+```bash
+DLP_QUARTUS_STP=quartus_stp build-cuda/ray_tracing/rt_benchmark \
+    --model all --include-fpga --width 17 --height 19 \
+    --warmup 1 --runs 3 \
+    --output results/fpga_validation/17x19/benchmark.csv
+```
+
+La validación realizada el 2026-12-02 produjo coincidencia RGB exacta en 323
+píxeles. Los CSV y resúmenes están en
+[`results/fpga_validation/17x19/`](results/fpga_validation/17x19/). El tiempo
+end-to-end incluye el camino host/JTAG y no equivale al tiempo puro del datapath;
+los ciclos FPGA se registran por separado.
 
 Los fallos del puente se reportan como `FpgaRendererError` con un código
 `FpgaErrorCode`: entrada Q16.16 inválida, hardware/dispositivo no disponible,
 timeout del mailbox, timeout del acelerador, `protocol_error` del RTL o fallo
 de transporte/formato de respuesta.
 
-`--model all` ejecuta todos los modelos disponibles en el benchmark (actualmente
-`sequential` y `simd`). Cada modelo conserva su último frame medido; al terminar,
-el programa compara el color RGB de cada píxel entre modelos y falla si encuentra
-alguna diferencia.
+`--model all` ejecuta secuencial y SIMD, además de CUDA si se compiló con
+`DLP_ENABLE_CUDA`. Si se pasa `--include-fpga`, también incluye la DE1-SoC.
+Los modelos ejecutados en conjunto comparan el color RGB de cada píxel del
+último frame y el benchmark falla si encuentra alguna diferencia.
 
-Por defecto, cada modelo escribe su CSV en `results/<modelname>_benchmark.csv`
-(por ejemplo `results/sequential_benchmark.csv` y `results/simd_benchmark.csv`).
-Al usar `--model all`, también crea `results/summary_benchmark.csv`: `sequential`
-aparece como baseline y `simd` como experimento. El summary incluye el speedup
-respecto al promedio secuencial y el porcentaje de mejora; un porcentaje negativo
-indica que SIMD fue más lento. También se crea una copia con timestamp de cada
-CSV en `results/log/`. Si se pasa `--output`, para un solo modelo se usa esa ruta
-exacta; con `all`, se usa el directorio de esa ruta y se conservan los nombres
-`<modelname>_benchmark.csv` y `summary_benchmark.csv`.
+Cada ejecución genera archivos separados por modelo:
+
+- `<modelname>_benchmark.csv`: una fila por medición end-to-end.
+- `<modelname>_summary.csv`: media, desviación estándar, mínimo y máximo; para
+    FPGA también media de latencia JTAG y ciclos hardware.
+- `summary_benchmark.csv` con `--model all`: comparación contra la media
+    secuencial, speedup, mejora porcentual y eficiencia con la unidad de
+    paralelismo declarada por modelo.
+- `cuda_phases.csv` para CUDA: tiempos de H2D, kernel y D2H, separados del tiempo
+    end-to-end.
+
+Las filas de muestras incluyen `fpga_jtag_latency_ms` y
+`fpga_hardware_cycles`; quedan vacías para modelos distintos de FPGA. En una
+comparación con `--include-fpga`, ambos se guardan por ejecución y el resumen
+estadístico los agrega por frame.
+
+Los CSV registran resolución, rayos, warmups, repeticiones, scope, timestamp UTC,
+revisión Git/estado dirty, compilador, configuración de build, hardware y
+parámetros del modelo. La CPU se detecta en Linux; `DLP_CPU_MODEL` permite
+proporcionar explícitamente el nombre si el sistema no expone `/proc/cpuinfo`.
+La eficiencia es específica de cada arquitectura: SIMD usa cuatro lanes AVX2,
+CUDA reporta multiprocesadores de la GPU y FPGA reporta lanes de rayo realmente
+concurrentes, no la capacidad del lote. No interpretes esos valores como una
+clasificación directa entre arquitecturas distintas. Los CSV con timestamp se
+guardan también bajo `results/log/`. Si se pasa `--output`, para un solo modelo
+se usa esa ruta como CSV de muestras; con `all`, se usa su directorio para los
+archivos anteriores.
 
 ### Graficar tiempos por frame
 
-El programa `plot_benchmark` lee los CSV de ejecuciones de `sequential` y
-`simd` y genera un gráfico SVG con el tiempo de cada frame medido y la media
-de cada modelo. No requiere dependencias externas. El SVG por defecto queda en
+El programa `plot_benchmark` lee CSV de muestras de dos o más modelos y genera
+un gráfico SVG con el tiempo de cada frame medido y la media de cada modelo.
+No requiere dependencias externas. El SVG por defecto queda en
 `results/plots/benchmark_times.svg`.
 
 Después de compilar el proyecto, ejecútalo desde su raíz:
@@ -144,11 +185,15 @@ Si compilaste con MinGW Makefiles, usa:
 Se puede indicar una ruta de salida opcional como tercer argumento:
 `plot_benchmark sequential.csv simd.csv salida.svg`.
 
+Para graficar tres o más modelos, indica la salida con `--output`:
+`plot_benchmark --output todos.svg sequential.csv simd.csv cuda.csv`.
+
 ### Ejemplos de ejecución
 
 Ejecuta los comandos desde la raíz de `project_2-Data_Level_Parallelism/`.
-El argumento `--model all` corre `sequential` y `simd`, guarda un CSV por
-modelo y compara los colores de los últimos frames.
+El argumento `--model all` corre secuencial y SIMD, además de CUDA si está
+habilitado. Para incluir FPGA en la comparación, añade `--include-fpga` y
+asegura que la placa y JTAG estén disponibles.
 
 #### Con Ninja
 
@@ -238,9 +283,24 @@ bash scripts/run_cuda_sweep.sh build-cuda/ray_tracing/rt_benchmark \
     results/cuda_sweep 200 10
 ```
 
-Cada resolución guarda CSVs de los tres modelos, `summary_benchmark.csv` y
-`cuda_phases.csv` en su propio directorio. Se captura el modelo de GPU y la
-versión del driver/toolkit en `hardware.txt`.
+Los tamaños y el modelo se pueden cambiar con `DLP_SWEEP_RESOLUTIONS` y
+`DLP_SWEEP_MODEL`. Modelos admitidos: `all`, `sequential`, `simd`, `cuda` y
+`fpga`. Para incluir el FPGA en la comparación de todos los modelos, usa
+`DLP_SWEEP_INCLUDE_FPGA=1` junto con `DLP_SWEEP_MODEL=all`. Por ejemplo:
+
+```bash
+DLP_SWEEP_RESOLUTIONS="128 256 512" DLP_SWEEP_MODEL=all \
+    bash scripts/run_cuda_sweep.sh
+```
+
+Al ejecutar FPGA, la DE1-SoC y Quartus STP deben estar disponibles. Si se usa
+`DLP_SWEEP_MODEL=fpga`, solo se mide ese modelo; usa `DLP_SWEEP_MODEL=all` y
+`DLP_SWEEP_INCLUDE_FPGA=1` para incluir baseline, comparación y verificación.
+
+Cada resolución guarda los CSV de los modelos seleccionados, el summary
+comparativo cuando se ejecuta más de un modelo y `cuda_phases.csv` cuando CUDA
+está incluido. Se captura el modelo de GPU y la versión del driver/toolkit en
+`hardware.txt` cuando las herramientas NVIDIA están instaladas.
 El análisis reproducible de la corrida archivada está en
 [`results/cuda_sweep/analysis.md`](results/cuda_sweep/analysis.md); úsalo como
 fuente de resultados al redactar la sección de validación del paper.
