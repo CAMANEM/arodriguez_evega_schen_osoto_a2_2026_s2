@@ -1,0 +1,7 @@
+# Versioned default resolution set for reproducible DLP sweeps.
+# Keep 17x19 as the physical baseline, then increase workload progressively.
+17x19
+32x32
+64x64
+128x128
+256x256
