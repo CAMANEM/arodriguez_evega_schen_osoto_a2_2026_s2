@@ -269,38 +269,62 @@ argumentos del kernel. La tasa H2D de esta escena pequeña está dominada por el
 costo fijo de transferencia y no debe interpretarse como el ancho de banda
 máximo de PCIe.
 
-El barrido predeterminado ejecuta 256², 512², 1024² y 2048² píxeles, con 10
-warmups descartados y 200 repeticiones medidas por tamaño:
+El barrido multirresolución usa la lista versionada
+[`scripts/fpga_sweep_resolutions.txt`](scripts/fpga_sweep_resolutions.txt):
+17×19, 32×32, 64×64, 128×128 y 256×256. Ejecuta un warmup y tres
+repeticiones por defecto; ambos parámetros son iguales para todos los modelos
+y resoluciones. Los CSV y logs se conservan bajo
+`results/fpga_validation/sweeps/<timestamp>/<W>x<H>/`, sin reemplazar la
+validación física previamente archivada.
 
 ```bash
-bash scripts/run_cuda_sweep.sh
+python3 scripts/fpga_sweep.py
 ```
 
-Se pueden indicar ejecutable, carpeta de resultados, repeticiones y warmups:
+Se pueden indicar ejecutable, carpeta de resultados (debe ser nueva),
+repeticiones y warmups:
 
 ```bash
-bash scripts/run_cuda_sweep.sh build-cuda/ray_tracing/rt_benchmark \
-    results/cuda_sweep 200 10
+python3 scripts/fpga_sweep.py build-cuda/ray_tracing/rt_benchmark \
+    results/fpga_validation/my_sweep 3 1
 ```
 
-Los tamaños y el modelo se pueden cambiar con `DLP_SWEEP_RESOLUTIONS` y
-`DLP_SWEEP_MODEL`. Modelos admitidos: `all`, `sequential`, `simd`, `cuda` y
-`fpga`. Para incluir el FPGA en la comparación de todos los modelos, usa
-`DLP_SWEEP_INCLUDE_FPGA=1` junto con `DLP_SWEEP_MODEL=all`. Por ejemplo:
+`DLP_SWEEP_RESOLUTIONS` acepta pares `WIDTHxHEIGHT` separados por espacios.
+Se puede escoger un subconjunto para una validación física inicial:
 
 ```bash
-DLP_SWEEP_RESOLUTIONS="128 256 512" DLP_SWEEP_MODEL=all \
-    bash scripts/run_cuda_sweep.sh
+DLP_SWEEP_RESOLUTIONS="17x19 32x32" DLP_SWEEP_MODEL=all \
+    DLP_SWEEP_INCLUDE_FPGA=1 python3 scripts/fpga_sweep.py
 ```
 
-Al ejecutar FPGA, la DE1-SoC y Quartus STP deben estar disponibles. Si se usa
-`DLP_SWEEP_MODEL=fpga`, solo se mide ese modelo; usa `DLP_SWEEP_MODEL=all` y
-`DLP_SWEEP_INCLUDE_FPGA=1` para incluir baseline, comparación y verificación.
+FPGA se excluye por defecto. `DLP_SWEEP_INCLUDE_FPGA=1` requiere una DE1-SoC
+conectada y Quartus STP/USB-Blaster disponible, y se combina con
+`DLP_SWEEP_MODEL=all` para comparar y verificar cada frame contra los otros
+modelos. La ejecución física puede tardar mucho más que CPU/GPU, especialmente
+en las resoluciones mayores; ajusta la lista o runs/warmups para el tiempo de
+demostración. Si `quartus_stp` no está en `PATH`, define
+`DLP_QUARTUS_STP=/ruta/a/quartus_stp`. El wrapper `scripts/run_cuda_sweep.sh`
+sigue disponible por compatibilidad y delega al mismo runner.
 
-Cada resolución guarda los CSV de los modelos seleccionados, el summary
-comparativo cuando se ejecuta más de un modelo y `cuda_phases.csv` cuando CUDA
-está incluido. Se captura el modelo de GPU y la versión del driver/toolkit en
-`hardware.txt` cuando las herramientas NVIDIA están instaladas.
+El runner comprueba todas las filas, los tiempos y la coincidencia entre
+estadísticas de muestras y resúmenes; rechaza CSV incompletos, configuraciones
+incompatibles y modelos que falten entre resoluciones. Guarda `benchmark.log`,
+`run_metadata.json` y `sweep_metadata.json` con comando, duración, revisión
+Git, configuración del build, CPU/GPU, toolchain, dispositivo FPGA y reloj
+configurado. Produce `sweep_summary.csv` (media, desviación, mínimo, máximo,
+speedup, throughput y, por separado, latencia JTAG y ciclos hardware), además
+de `ray_counts.csv`, que deja explícito N = W × H.
+
+Las gráficas SVG (`frame_time.svg`, `speedup.svg`, `scalability.svg`) incluyen
+barras de dispersión. FPGA genera además gráficas independientes para la
+latencia JTAG end-to-end (`fpga_jtag_latency.svg`) y ciclos internos
+(`fpga_hardware_cycles.svg`), sin mezclar unidades. Para probar el agregador
+sin placa se puede ejecutar:
+
+```bash
+python3 -m unittest discover -s scripts/tests -v
+```
+
 El análisis reproducible de la corrida archivada está en
 [`results/cuda_sweep/analysis.md`](results/cuda_sweep/analysis.md); úsalo como
 fuente de resultados al redactar la sección de validación del paper.
