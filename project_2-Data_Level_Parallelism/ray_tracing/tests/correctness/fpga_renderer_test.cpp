@@ -1,6 +1,7 @@
 #include "core/strategies/FpgaRenderer.h"
 
 #include "config/raytracing_config.hpp"
+#include "geometry/PixelKernel.h"
 
 #include <array>
 #include <cstdlib>
@@ -84,6 +85,10 @@ void test_renderer(const std::string& executable) {
     const std::vector<Vector3> frame = renderer.render_frame();
 
     require(renderer.get_model_name() == "fpga", "renderer model name mismatch");
+    require(renderer.get_parallelism_units() == 2,
+            "renderer did not report both FPGA ray lanes");
+    require(renderer.get_parallelism_unit() == "FPGA ray lanes",
+            "renderer reported an incorrect FPGA parallelism unit");
     require(frame.size() == 6, "renderer did not return all frame pixels");
     require(frame[0].x == 1.0 && frame[0].y == 0.0 && frame[0].z == 0.0,
             "row-major pixel 0 did not map to circle 0");
@@ -181,6 +186,20 @@ void test_mock_batches_and_faults() {
                     std::to_string(pixel) + ": " + std::to_string(mock_frame[pixel].x) + "," +
                     std::to_string(mock_frame[pixel].y) + "," +
                     std::to_string(mock_frame[pixel].z));
+    }
+    PixelKernel sequential_baseline;
+    sequential_baseline.set_camera_pos(constants::CAMERA_ORIGIN);
+    for (int y = 0; y < constants::IMAGE_HEIGHT; ++y) {
+        for (int x = 0; x < constants::IMAGE_WIDTH; ++x) {
+            const std::size_t pixel =
+                static_cast<std::size_t>(y) * constants::IMAGE_WIDTH + x;
+            const Vector3 expected = sequential_baseline.compute(x, y);
+            require(mock_frame[pixel].x == expected.x &&
+                    mock_frame[pixel].y == expected.y &&
+                    mock_frame[pixel].z == expected.z,
+                    "mock FPGA frame diverged from sequential baseline at pixel " +
+                        std::to_string(pixel));
+        }
     }
 
     constants::set_image_dimensions(2, 1);

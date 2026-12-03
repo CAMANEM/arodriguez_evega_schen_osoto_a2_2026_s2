@@ -38,11 +38,11 @@ public:
     /** @return Identificador del renderer FPGA. */
     std::string get_model_name() const override;
 
-    /** @return El datapath procesa un rayo a la vez; el lote no es concurrencia. */
-    std::size_t get_parallelism_units() const override { return 1; }
+    /** @return Número de lanes de rayos sintetizados en el datapath FPGA. */
+    std::size_t get_parallelism_units() const override { return 2; }
 
     /** @return Unidad usada para interpretar el grado de paralelismo FPGA. */
-    std::string get_parallelism_unit() const override { return "sequential ray lane"; }
+    std::string get_parallelism_unit() const override { return "FPGA ray lanes"; }
 
     /** @brief Actualiza la cámara usada para construir los rayos del siguiente frame. */
     void set_camera_pos(const Vector2& pos) override;

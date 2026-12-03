@@ -137,7 +137,7 @@ static BenchmarkMetadata make_metadata(const IRenderer& renderer) {
 #endif
     if (dynamic_cast<const FpgaRenderer*>(&renderer) != nullptr) {
         metadata.hardware = "Terasic DE1-SoC; Cyclone V 5CSEMA5F31C6; 50 MHz";
-        metadata.model_config = "Q16.16; batch_capacity=4; one ray lane";
+        metadata.model_config = "Q16.16; batch_capacity=4; two ray lanes";
     } else if (renderer.get_model_name() == "simd") {
         metadata.hardware = host_cpu_name();
         metadata.model_config = "double; AVX2; 4 lanes";
