@@ -25,20 +25,20 @@ module tb_accelerator_register_bank;
     logic signed [31:0] ray_oy_buffer [0:3];
     logic signed [31:0] ray_dx_buffer [0:3];
     logic signed [31:0] ray_dy_buffer [0:3];
-    logic signed [31:0] scene_cx_buffer [0:2];
-    logic signed [31:0] scene_cy_buffer [0:2];
-    logic signed [31:0] scene_r2_buffer [0:2];
+    logic signed [31:0] scene_cx_buffer [0:3];
+    logic signed [31:0] scene_cy_buffer [0:3];
+    logic signed [31:0] scene_r2_buffer [0:3];
     logic [7:0] batch_size;
-    logic [1:0] scene_count;
+    logic [2:0] scene_count;
     logic [3:0] batch_hit = 4'd0;
     logic signed [63:0] batch_discriminant [0:3];
-    logic [1:0] batch_hit_circle [0:3];
+    logic [3:0] batch_hit_circle [0:3];
     logic signed [31:0] batch_t_near [0:3];
     logic accelerator_start;
 
     always #10 clk_sys = ~clk_sys;
 
-    accelerator_register_bank dut (.*);
+    accelerator_register_bank #(.MAX_OBJECTS(4)) dut (.*);
 
     task automatic write_reg(input logic [7:0] address,
                              input logic [31:0] value);
@@ -74,7 +74,7 @@ module tb_accelerator_register_bank;
     initial begin
         for (int i = 0; i < 4; i = i + 1) begin
             batch_discriminant[i] = 64'sd0;
-            batch_hit_circle[i] = 2'd3;
+            batch_hit_circle[i] = 4'hF;
             batch_t_near[i] = 32'sd0;
         end
 
@@ -82,7 +82,7 @@ module tb_accelerator_register_bank;
         reset_n = 1'b1;
         @(negedge clk_sys);
 
-        if (request_ready !== 1'b1 || scene_count !== 2'd3 ||
+        if (request_ready !== 1'b1 || scene_count !== 3'd3 ||
             scene_cx_buffer[0] !== -32'sd196608 ||
             scene_cx_buffer[2] !== 32'sd196608)
             $fatal(1, "register bank reset defaults did not initialize");
@@ -127,28 +127,49 @@ module tb_accelerator_register_bank;
             $fatal(1, "write while busy did not set protocol_error");
 
         write_reg(8'd7, 32'd4);
-        write_reg(8'd52, 32'd3);
+        write_reg(8'd52, 32'd4);
+        read_reg(8'd52, read_value);
+        if (read_value !== 32'd4 || scene_count !== 3'd4)
+            $fatal(1, "four-object scene count was not accepted");
+        write_reg(8'd53, 32'd3);
+        write_reg(8'd54, 32'sd0);
+        write_reg(8'd55, 32'sd0);
+        write_reg(8'd56, 32'sd65536);
+        if (scene_cx_buffer[3] !== 32'sd0 ||
+            scene_cy_buffer[3] !== 32'sd0 ||
+            scene_r2_buffer[3] !== 32'sd65536)
+            $fatal(1, "indexed fourth-object descriptor was not written");
+        write_reg(8'd7, 32'd4);
+        write_reg(8'd52, 32'd0);
         read_reg(8'd7, read_value);
-        if ((read_value & 32'd8) == 0 || accelerator_start !== 1'b0)
-            $fatal(1, "removed ISA command register was not rejected");
+        if ((read_value & 32'd8) == 0 || scene_count !== 3'd4)
+            $fatal(1, "zero-object scene was not rejected atomically");
 
         write_reg(8'd7, 32'd4);
-        read_reg(8'd52, read_value);
-        if (read_value !== 32'd0)
-            $fatal(1, "removed ISA command register read did not return zero");
+        write_reg(8'd52, 32'd5);
+        read_reg(8'd7, read_value);
+        if ((read_value & 32'd8) == 0 || scene_count !== 3'd4)
+            $fatal(1, "invalid scene count was not rejected atomically");
+
+        write_reg(8'd7, 32'd4);
+        write_reg(8'd53, 32'd4);
         read_reg(8'd7, read_value);
         if ((read_value & 32'd8) == 0)
-            $fatal(1, "removed ISA command register read did not set protocol_error");
+            $fatal(1, "out-of-range scene index was not rejected");
 
         write_reg(8'd7, 32'd4);
-        read_reg(8'd53, read_value);
+        write_reg(8'd53, 32'd3);
+        read_reg(8'd56, read_value);
+        if (read_value !== 32'd65536)
+            $fatal(1, "indexed descriptor readback failed");
+        read_reg(8'd57, read_value);
         if (read_value !== 32'd0)
             $fatal(1, "out-of-range read did not return zero");
         read_reg(8'd7, read_value);
         if ((read_value & 32'd8) == 0)
             $fatal(1, "out-of-range read did not set protocol_error");
 
-        $display("PASS: accelerator register bank transactions");
+        $display("PASS: accelerator register bank and indexed scene transactions");
         $finish;
     end
 endmodule

@@ -1,4 +1,6 @@
-module ray_tracing_accel (
+module ray_tracing_accel #(
+    parameter integer MAX_OBJECTS = 4
+) (
     input  logic        clk_50mhz,
     input  logic        reset_n,
     output logic        busy,
@@ -21,14 +23,14 @@ module ray_tracing_accel (
     logic signed [31:0] jtag_ray_oy_buffer [0:3];
     logic signed [31:0] jtag_ray_dx_buffer [0:3];
     logic signed [31:0] jtag_ray_dy_buffer [0:3];
-    logic signed [31:0] jtag_scene_cx_buffer [0:2];
-    logic signed [31:0] jtag_scene_cy_buffer [0:2];
-    logic signed [31:0] jtag_scene_r2_buffer [0:2];
+    logic signed [31:0] jtag_scene_cx_buffer [0:MAX_OBJECTS-1];
+    logic signed [31:0] jtag_scene_cy_buffer [0:MAX_OBJECTS-1];
+    logic signed [31:0] jtag_scene_r2_buffer [0:MAX_OBJECTS-1];
     logic [7:0] jtag_batch_size;
-    logic [1:0] jtag_scene_count;
+    logic [2:0] jtag_scene_count;
     logic [3:0] batch_hit_vector;
     logic signed [63:0] batch_discriminant [0:3];
-    logic [1:0] batch_hit_circle [0:3];
+    logic [3:0] batch_hit_circle [0:3];
     logic signed [31:0] batch_t_near [0:3];
     logic batch_done;
     logic accelerator_start;
@@ -50,7 +52,9 @@ module ray_tracing_accel (
         .response_data(response_data)
     );
 
-    accelerator_register_bank register_bank (
+    accelerator_register_bank #(
+        .MAX_OBJECTS(MAX_OBJECTS)
+    ) register_bank (
         .clk_sys(clk_50mhz),
         .reset_n(reset_n),
         .request_valid(request_valid),
@@ -98,7 +102,9 @@ module ray_tracing_accel (
         .cycle_count(cycle_count)
     );
 
-    batch_datapath_ray_intersection batch_datapath (
+    batch_datapath_ray_intersection #(
+        .MAX_OBJECTS(MAX_OBJECTS)
+    ) batch_datapath (
         .clk(clk_50mhz),
         .reset_n(reset_n),
         .start(control_exec_start),

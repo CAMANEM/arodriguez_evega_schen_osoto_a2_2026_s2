@@ -2,6 +2,7 @@
 
 #include "core/strategies/FpgaIsaBackend.h"
 #include "core/strategies/IRenderer.h"
+#include "geometry/Circle.h"
 
 #include <chrono>
 #include <cstdint>
@@ -46,6 +47,9 @@ public:
     /** @brief Actualiza la cámara usada para construir los rayos del siguiente frame. */
     void set_camera_pos(const Vector2& pos) override;
 
+    /** @brief Reemplaza la escena de círculos soportada por la FPGA. */
+    void set_scene(std::vector<Circle> circles);
+
     /** @return Latencia total de pared de la última sesión Quartus STP, en milisegundos. */
     double last_jtag_latency_ms() const noexcept;
 
@@ -56,6 +60,7 @@ private:
     std::shared_ptr<FpgaIsaBackend> backend_;
     std::chrono::milliseconds timeout_;
     Vector2 camera_pos_;
+    std::vector<Circle> circles_;
     double last_jtag_latency_ms_ = 0.0;
     std::uint64_t last_hardware_cycles_ = 0;
 };

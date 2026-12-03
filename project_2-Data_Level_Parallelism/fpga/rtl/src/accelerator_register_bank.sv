@@ -4,7 +4,9 @@
  * Acepta transacciones síncronas de lectura/escritura desde un transporte
  * externo. No depende de Virtual JTAG ni de un protocolo de host específico.
  */
-module accelerator_register_bank (
+module accelerator_register_bank #(
+    parameter integer MAX_OBJECTS = 4
+) (
     input  logic                    clk_sys,
     input  logic                    reset_n,
     input  logic                    request_valid,
@@ -29,14 +31,14 @@ module accelerator_register_bank (
     output logic signed [31:0]      ray_oy_buffer [0:3],
     output logic signed [31:0]      ray_dx_buffer [0:3],
     output logic signed [31:0]      ray_dy_buffer [0:3],
-    output logic signed [31:0]      scene_cx_buffer [0:2],
-    output logic signed [31:0]      scene_cy_buffer [0:2],
-    output logic signed [31:0]      scene_r2_buffer [0:2],
+    output logic signed [31:0]      scene_cx_buffer [0:MAX_OBJECTS-1],
+    output logic signed [31:0]      scene_cy_buffer [0:MAX_OBJECTS-1],
+    output logic signed [31:0]      scene_r2_buffer [0:MAX_OBJECTS-1],
     output logic        [7:0]       batch_size,
-    output logic        [1:0]       scene_count,
+    output logic        [2:0]       scene_count,
     input  logic        [3:0]       batch_hit,
     input  logic signed [63:0]      batch_discriminant [0:3],
-    input  logic        [1:0]       batch_hit_circle [0:3],
+    input  logic        [3:0]       batch_hit_circle [0:3],
     input  logic signed [31:0]      batch_t_near [0:3],
     output logic                    accelerator_start
 );
@@ -68,10 +70,16 @@ module accelerator_register_bank (
     localparam logic [7:0] REG_BATCH_DISC_HI_0 = 8'd43;
     localparam logic [7:0] REG_BATCH_HIT_CIRCLE = 8'd47;
     localparam logic [7:0] REG_BATCH_T_NEAR_0   = 8'd48;
-    localparam logic [7:0] MAX_REGISTER_ADDR    = 8'd51;
+    localparam logic [7:0] REG_SCENE_COUNT      = 8'd52;
+    localparam logic [7:0] REG_SCENE_INDEX      = 8'd53;
+    localparam logic [7:0] REG_SCENE_CX_CURRENT = 8'd54;
+    localparam logic [7:0] REG_SCENE_CY_CURRENT = 8'd55;
+    localparam logic [7:0] REG_SCENE_R2_CURRENT = 8'd56;
+    localparam logic [7:0] MAX_REGISTER_ADDR    = REG_SCENE_R2_CURRENT;
 
     logic done_sticky;
     logic protocol_error;
+    logic [7:0] scene_index_reg;
     logic [31:0] read_data_system;
     logic [3:0] circle_nibble [0:3];
 
@@ -80,7 +88,7 @@ module accelerator_register_bank (
 
     always_comb begin
         for (int idx = 0; idx < 4; idx = idx + 1) begin
-            circle_nibble[idx] = batch_hit[idx] ? {2'b00, batch_hit_circle[idx]} : 4'hF;
+            circle_nibble[idx] = batch_hit[idx] ? batch_hit_circle[idx] : 4'hF;
         end
 
         case (request_address)
@@ -100,9 +108,17 @@ module accelerator_register_bank (
             REG_CYCLES_HI:       read_data_system = cycle_count[63:32];
             REG_BATCH_SIZE:      read_data_system = {24'd0, batch_size};
             REG_BATCH_HIT:       read_data_system = {28'd0, batch_hit};
+            REG_SCENE_COUNT:     read_data_system = {29'd0, scene_count};
+            REG_SCENE_INDEX:     read_data_system = {24'd0, scene_index_reg};
             REG_BATCH_HIT_CIRCLE: read_data_system = {
                 16'd0, circle_nibble[3], circle_nibble[2], circle_nibble[1], circle_nibble[0]
             };
+            REG_SCENE_CX_CURRENT: read_data_system =
+                scene_index_reg < MAX_OBJECTS ? scene_cx_buffer[scene_index_reg] : 32'd0;
+            REG_SCENE_CY_CURRENT: read_data_system =
+                scene_index_reg < MAX_OBJECTS ? scene_cy_buffer[scene_index_reg] : 32'd0;
+            REG_SCENE_R2_CURRENT: read_data_system =
+                scene_index_reg < MAX_OBJECTS ? scene_r2_buffer[scene_index_reg] : 32'd0;
             default: begin
                 read_data_system = 32'd0;
                 if (request_address >= REG_RAY_OX_0 && request_address < REG_RAY_OX_0 + 8'd4)
@@ -139,12 +155,18 @@ module accelerator_register_bank (
             scene_cy           <= 32'sd0;
             scene_r2           <= 32'sd47368;
             batch_size         <= 8'd1;
-            scene_count        <= 2'd3;
+            scene_count        <= 3'd3;
+            scene_index_reg    <= 8'd0;
             for (int ri = 0; ri < 4; ri = ri + 1) begin
                 ray_ox_buffer[ri] <= 32'sd0;
                 ray_oy_buffer[ri] <= 32'sd0;
                 ray_dx_buffer[ri] <= 32'sd0;
                 ray_dy_buffer[ri] <= 32'sd0;
+            end
+            for (int ri = 0; ri < MAX_OBJECTS; ri = ri + 1) begin
+                scene_cx_buffer[ri] <= 32'sd0;
+                scene_cy_buffer[ri] <= 32'sd0;
+                scene_r2_buffer[ri] <= 32'sd0;
             end
             scene_cx_buffer[0] <= -32'sd196608;
             scene_cy_buffer[0] <= 32'sd0;
@@ -191,17 +213,17 @@ module accelerator_register_bank (
                         REG_SCENE_CX: begin
                             scene_cx <= $signed(request_data);
                             scene_cx_buffer[0] <= $signed(request_data);
-                            scene_count <= 2'd1;
+                            scene_count <= 3'd1;
                         end
                         REG_SCENE_CY: begin
                             scene_cy <= $signed(request_data);
                             scene_cy_buffer[0] <= $signed(request_data);
-                            scene_count <= 2'd1;
+                            scene_count <= 3'd1;
                         end
                         REG_SCENE_R2: begin
                             scene_r2 <= $signed(request_data);
                             scene_r2_buffer[0] <= $signed(request_data);
-                            scene_count <= 2'd1;
+                            scene_count <= 3'd1;
                         end
                         REG_BATCH_SIZE: begin
                             if (request_data == 32'd0 || request_data > 32'd4)
@@ -215,12 +237,60 @@ module accelerator_register_bank (
                             if (request_data[1])
                                 done_sticky <= 1'b0;
                             if (request_data[0]) begin
-                                if (busy || (batch_size == 8'd0) || (batch_size > 8'd4)) begin
+                                if (busy || (batch_size == 8'd0) || (batch_size > 8'd4) ||
+                                    (scene_count == 3'd0) || (scene_count > MAX_OBJECTS)) begin
                                     protocol_error <= 1'b1;
                                 end else begin
                                     accelerator_start <= 1'b1;
                                     done_sticky <= 1'b0;
                                 end
+                            end
+                        end
+                        REG_SCENE_COUNT: begin
+                            if (request_data[31:3] != 29'd0 ||
+                                request_data[2:0] == 3'd0 ||
+                                request_data[2:0] > MAX_OBJECTS) begin
+                                protocol_error <= 1'b1;
+                            end else begin
+                                scene_count <= request_data[2:0];
+                                if (scene_index_reg >= request_data[2:0])
+                                    scene_index_reg <= 8'd0;
+                            end
+                        end
+                        REG_SCENE_INDEX: begin
+                            if (request_data[31:8] != 24'd0 ||
+                                request_data[7:0] >= scene_count ||
+                                request_data[7:0] >= MAX_OBJECTS) begin
+                                protocol_error <= 1'b1;
+                            end else begin
+                                scene_index_reg <= request_data[7:0];
+                            end
+                        end
+                        REG_SCENE_CX_CURRENT: begin
+                            if (scene_index_reg >= scene_count ||
+                                scene_index_reg >= MAX_OBJECTS) begin
+                                protocol_error <= 1'b1;
+                            end else begin
+                                scene_cx_buffer[scene_index_reg] <= $signed(request_data);
+                                if (scene_index_reg == 0) scene_cx <= $signed(request_data);
+                            end
+                        end
+                        REG_SCENE_CY_CURRENT: begin
+                            if (scene_index_reg >= scene_count ||
+                                scene_index_reg >= MAX_OBJECTS) begin
+                                protocol_error <= 1'b1;
+                            end else begin
+                                scene_cy_buffer[scene_index_reg] <= $signed(request_data);
+                                if (scene_index_reg == 0) scene_cy <= $signed(request_data);
+                            end
+                        end
+                        REG_SCENE_R2_CURRENT: begin
+                            if (scene_index_reg >= scene_count ||
+                                scene_index_reg >= MAX_OBJECTS) begin
+                                protocol_error <= 1'b1;
+                            end else begin
+                                scene_r2_buffer[scene_index_reg] <= $signed(request_data);
+                                if (scene_index_reg == 0) scene_r2 <= $signed(request_data);
                             end
                         end
                         default: begin
@@ -239,15 +309,15 @@ module accelerator_register_bank (
                             end else if (request_address >= REG_SCENE_CX_0 && request_address < REG_SCENE_CX_0 + 8'd3) begin
                                 scene_cx_buffer[request_address - REG_SCENE_CX_0] <= $signed(request_data);
                                 if (request_address == REG_SCENE_CX_0) scene_cx <= $signed(request_data);
-                                scene_count <= 2'd3;
+                                scene_count <= 3'd3;
                             end else if (request_address >= REG_SCENE_CY_0 && request_address < REG_SCENE_CY_0 + 8'd3) begin
                                 scene_cy_buffer[request_address - REG_SCENE_CY_0] <= $signed(request_data);
                                 if (request_address == REG_SCENE_CY_0) scene_cy <= $signed(request_data);
-                                scene_count <= 2'd3;
+                                scene_count <= 3'd3;
                             end else if (request_address >= REG_SCENE_R2_0 && request_address < REG_SCENE_R2_0 + 8'd3) begin
                                 scene_r2_buffer[request_address - REG_SCENE_R2_0] <= $signed(request_data);
                                 if (request_address == REG_SCENE_R2_0) scene_r2 <= $signed(request_data);
-                                scene_count <= 2'd3;
+                                scene_count <= 3'd3;
                             end else protocol_error <= 1'b1;
                         end
                     endcase

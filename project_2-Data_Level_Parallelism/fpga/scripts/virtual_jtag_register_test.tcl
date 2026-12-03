@@ -295,27 +295,94 @@ puts "PASS: batch size 5 rejected"
 write_register 7 4
 
 # An out-of-range register read must report a protocol error.
-read_register 53
+read_register 57
 set status [read_register 7]
 if {($status & 8) == 0} {
     error "out-of-range register read was not rejected with protocol_error."
 }
 puts "PASS: out-of-range register read rejected"
 
-# Register 52 was removed with the RTL ISA decoder and must now be rejected.
+# Load and read back a four-object scene using the indexed descriptor port.
 write_register 7 4
-write_register 52 3
+write_register 52 4
+if {[read_register 52] != 4} {
+    error "Scene count register did not accept four objects."
+}
+set four_object_scene {
+    53 0 54 1310720 55 1310720 56 0
+    53 1 54 1966080 55 1966080 56 0
+    53 2 54 2621440 55 2621440 56 0
+    53 3 54 0 55 131072 56 16384
+}
+foreach {address value} $four_object_scene {
+    write_register $address $value
+}
+write_register 53 3
+if {[read_register 54] != 0 || [read_register 55] != 131072 ||
+    [read_register 56] != 16384} {
+    error "Indexed fourth-object descriptor readback failed."
+}
+puts "PASS: indexed four-object scene load/readback"
+
+# Invalid object counts and indices must preserve the previous scene.
+write_register 7 4
+write_register 52 5
 set status [read_register 7]
-if {($status & 8) == 0} {
-    error "Removed ISA command register write was not rejected."
+if {($status & 8) == 0 || [read_register 52] != 4} {
+    error "Scene count 5 was not rejected atomically."
 }
 write_register 7 4
-set removed_register_value [read_register 52]
+write_register 53 4
 set status [read_register 7]
-if {$removed_register_value != 0 || ($status & 8) == 0} {
-    error "Removed ISA command register read was not rejected."
+if {($status & 8) == 0 || [read_register 53] != 3} {
+    error "Scene index 4 was not rejected atomically."
 }
-puts "PASS: removed ISA command register rejected"
+puts "PASS: invalid scene count and index rejected"
+
+# Verify that the fourth descriptor can win an actual intersection.
+write_register 7 4
+write_register 53 0
+write_register 54 1310720
+write_register 55 1310720
+write_register 56 0
+write_register 53 1
+write_register 54 1966080
+write_register 55 1966080
+write_register 56 0
+write_register 53 2
+write_register 54 2621440
+write_register 55 2621440
+write_register 56 0
+write_register 53 3
+write_register 54 0
+write_register 55 131072
+write_register 56 16384
+write_register 13 0
+write_register 17 0
+write_register 21 0
+write_register 25 65536
+write_register 12 1
+write_register 7 6
+write_register 7 1
+set fourth_object_completed 0
+for {set attempt 0} {$attempt < 100} {incr attempt} {
+    set status [read_register 7]
+    if {$status & 8} {
+        error "Fourth-object direct batch reported protocol_error."
+    }
+    if {(($status & 2) != 0) && (($status & 1) == 0)} {
+        set fourth_object_completed 1
+        break
+    }
+    after 1
+}
+if {!$fourth_object_completed ||
+    ([read_register 38] & 1) != 1 ||
+    ([read_register 47] & 0xF) != 3 ||
+    [read_register 48] != 98304} {
+    error "Fourth-object hit did not return index 3 and t_near=98304."
+}
+puts "PASS: fourth object selected as winner (index 3)"
 
 # Configure and execute a deterministic four-ray batch through the register map.
 write_register 7 6

@@ -221,6 +221,10 @@ void validate_instructions(const std::vector<FpgaIsaInstruction>& instructions) 
     std::size_t cursor = 0;
     if (instructions.empty() || instructions[cursor++].opcode != FpgaIsaOpcode::LoadScene)
         throw FpgaRendererError(FpgaErrorCode::InvalidInput, "ISA stream must begin with LOAD_SCENE");
+    const auto scene_size = instructions.front().scene.circles.size();
+    if (scene_size == 0 || scene_size > FPGA_MAX_OBJECTS)
+        throw FpgaRendererError(
+            FpgaErrorCode::InvalidInput, "scene must contain between 1 and 4 circles");
 
     std::size_t batch_count = 0;
     while (cursor < instructions.size()) {
@@ -326,10 +330,11 @@ std::uint32_t mock_output_word(const FpgaIsaScene& scene, const std::vector<Fpga
         const double a = dx * dx + dy * dy;
         double best_t = std::numeric_limits<double>::infinity();
         std::uint32_t winner = 0xF;
-        for (std::size_t circle = 0; circle < 3; ++circle) {
-            const double ocx = ox - static_cast<double>(scene.center_x[circle]) / q_scale;
-            const double ocy = oy - static_cast<double>(scene.center_y[circle]) / q_scale;
-            const double r2 = static_cast<double>(scene.radius_squared[circle]) / q_scale;
+        for (std::size_t circle = 0; circle < scene.circles.size(); ++circle) {
+            const auto& object = scene.circles[circle];
+            const double ocx = ox - static_cast<double>(object.center_x) / q_scale;
+            const double ocy = oy - static_cast<double>(object.center_y) / q_scale;
+            const double r2 = static_cast<double>(object.radius_squared) / q_scale;
             const double b = 2.0 * (dx * ocx + dy * ocy);
             const double c = ocx * ocx + ocy * ocy - r2;
             const double discriminant = b * b - 4.0 * a * c;
@@ -344,11 +349,6 @@ std::uint32_t mock_output_word(const FpgaIsaScene& scene, const std::vector<Fpga
         output |= winner << (lane * 4);
     }
     return output;
-}
-
-bool same_scene(const FpgaIsaScene& lhs, const FpgaIsaScene& rhs) {
-    return lhs.center_x == rhs.center_x && lhs.center_y == rhs.center_y &&
-        lhs.radius_squared == rhs.radius_squared;
 }
 
 } // namespace
@@ -412,15 +412,13 @@ FpgaIsaExecutionResult JTagBackend::execute(
         switch (instruction.opcode) {
             case FpgaIsaOpcode::LoadScene: {
                 script << "  ensure_idle LOAD_SCENE\n";
-                if (!scene_loaded_ || !same_scene(instruction.scene, loaded_scene_)) {
-                    for (std::size_t i = 0; i < 3; ++i) {
-                        script << "  write_register " << (29 + i) << ' '
-                               << instruction.scene.center_x[i] << "\n"
-                               << "  write_register " << (32 + i) << ' '
-                               << instruction.scene.center_y[i] << "\n"
-                               << "  write_register " << (35 + i) << ' '
-                               << instruction.scene.radius_squared[i] << "\n";
-                    }
+                script << "  write_register 52 " << instruction.scene.circles.size() << "\n";
+                for (std::size_t i = 0; i < instruction.scene.circles.size(); ++i) {
+                    const auto& circle = instruction.scene.circles[i];
+                    script << "  write_register 53 " << i << "\n"
+                           << "  write_register 54 " << circle.center_x << "\n"
+                           << "  write_register 55 " << circle.center_y << "\n"
+                           << "  write_register 56 " << circle.radius_squared << "\n";
                 }
                 script << "  fail_if_protocol [read_register 7] LOAD_SCENE\n";
                 break;
@@ -491,8 +489,6 @@ FpgaIsaExecutionResult JTagBackend::execute(
     auto result = parse_jtag_results(output, batch_count);
     result.transport_latency_ms = std::chrono::duration<double, std::milli>(
         std::chrono::steady_clock::now() - started).count();
-    scene_loaded_ = true;
-    loaded_scene_ = instructions.front().scene;
     return result;
 }
 

@@ -10,6 +10,14 @@
 
 namespace {
 
+std::vector<Circle> make_default_scene() {
+    std::vector<Circle> circles;
+    circles.reserve(constants::CIRCLES.size());
+    for (const auto& circle : constants::CIRCLES)
+        circles.emplace_back(circle.center, circle.radius, circle.color);
+    return circles;
+}
+
 std::int32_t to_q16_16(double value, const std::string& field) {
     constexpr double scale = 65536.0;
     if (!std::isfinite(value))
@@ -25,7 +33,9 @@ std::int32_t to_q16_16(double value, const std::string& field) {
 } // namespace
 
 FpgaRenderer::FpgaRenderer(std::string quartus_stp, std::chrono::milliseconds timeout)
-    : backend_(std::make_shared<JTagBackend>(std::move(quartus_stp))), timeout_(timeout) {
+    : backend_(std::make_shared<JTagBackend>(std::move(quartus_stp))),
+      timeout_(timeout),
+      circles_(make_default_scene()) {
     if (timeout_.count() <= 0)
         throw FpgaRendererError(FpgaErrorCode::InvalidInput, "FPGA timeout must be positive");
 }
@@ -33,7 +43,9 @@ FpgaRenderer::FpgaRenderer(std::string quartus_stp, std::chrono::milliseconds ti
 FpgaRenderer::FpgaRenderer(
     std::shared_ptr<FpgaIsaBackend> backend,
     std::chrono::milliseconds timeout)
-    : backend_(std::move(backend)), timeout_(timeout) {
+    : backend_(std::move(backend)),
+      timeout_(timeout),
+      circles_(make_default_scene()) {
     if (!backend_)
         throw FpgaRendererError(FpgaErrorCode::InvalidInput, "FPGA backend must not be null");
     if (timeout_.count() <= 0)
@@ -49,11 +61,13 @@ std::vector<Vector3> FpgaRenderer::render_frame() {
         static_cast<std::size_t>(IMAGE_WIDTH) * static_cast<std::size_t>(IMAGE_HEIGHT);
     const std::size_t batch_count = (pixel_count + 3) / 4;
     FpgaIsaScene scene;
-    for (std::size_t circle = 0; circle < CIRCLES.size(); ++circle) {
-        scene.center_x[circle] = to_q16_16(CIRCLES[circle].center.x, "scene center x");
-        scene.center_y[circle] = to_q16_16(CIRCLES[circle].center.y, "scene center y");
-        scene.radius_squared[circle] = to_q16_16(
-            CIRCLES[circle].radius * CIRCLES[circle].radius, "scene radius squared");
+    scene.circles.reserve(circles_.size());
+    for (const auto& circle : circles_) {
+        scene.circles.push_back({
+            to_q16_16(circle.center.x, "scene center x"),
+            to_q16_16(circle.center.y, "scene center y"),
+            to_q16_16(circle.radius * circle.radius, "scene radius squared")
+        });
     }
 
     std::vector<FpgaIsaInstruction> instructions;
@@ -126,10 +140,10 @@ std::vector<Vector3> FpgaRenderer::render_frame() {
         const std::uint32_t circle = (batch.output_word >> ((pixel % 4) * 4)) & 0xFU;
         if (circle == 0xFU)
             continue;
-        if (circle >= CIRCLES.size())
+        if (circle >= circles_.size())
             throw FpgaRendererError(
                 FpgaErrorCode::ProtocolError, "FPGA returned an invalid winning circle index");
-        frame[pixel] = CIRCLES[circle].color;
+        frame[pixel] = circles_[circle].color;
     }
 
     for (const auto& batch : result.batches) {
@@ -149,6 +163,21 @@ std::string FpgaRenderer::get_model_name() const {
 void FpgaRenderer::set_camera_pos(const Vector2& pos) {
     camera_pos_ = pos;
     pixel_kernel_.set_camera_pos(pos);
+}
+
+void FpgaRenderer::set_scene(std::vector<Circle> circles) {
+    if (circles.empty() || circles.size() > FPGA_MAX_OBJECTS)
+        throw FpgaRendererError(
+            FpgaErrorCode::InvalidInput,
+            "FPGA scene must contain between 1 and " +
+                std::to_string(FPGA_MAX_OBJECTS) + " circles");
+
+    for (const auto& circle : circles) {
+        to_q16_16(circle.center.x, "scene center x");
+        to_q16_16(circle.center.y, "scene center y");
+        to_q16_16(circle.radius * circle.radius, "scene radius squared");
+    }
+    circles_ = std::move(circles);
 }
 
 double FpgaRenderer::last_jtag_latency_ms() const noexcept {

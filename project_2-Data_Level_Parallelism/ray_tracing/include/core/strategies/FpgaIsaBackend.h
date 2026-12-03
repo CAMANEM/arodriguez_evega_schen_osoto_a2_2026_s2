@@ -1,6 +1,5 @@
 #pragma once
 
-#include <array>
 #include <chrono>
 #include <cstdint>
 #include <memory>
@@ -36,10 +35,16 @@ enum class FpgaIsaOpcode : std::uint8_t {
     ConfigureBatch = 0x06
 };
 
+inline constexpr std::size_t FPGA_MAX_OBJECTS = 4;
+
+struct FpgaIsaCircle {
+    std::int32_t center_x = 0;
+    std::int32_t center_y = 0;
+    std::int32_t radius_squared = 0;
+};
+
 struct FpgaIsaScene {
-    std::array<std::int32_t, 3> center_x{};
-    std::array<std::int32_t, 3> center_y{};
-    std::array<std::int32_t, 3> radius_squared{};
+    std::vector<FpgaIsaCircle> circles;
 };
 
 struct FpgaIsaRay {
@@ -86,8 +91,6 @@ public:
 
 private:
     std::string quartus_stp_;
-    bool scene_loaded_ = false;
-    FpgaIsaScene loaded_scene_{};
 };
 
 enum class FpgaMockFault {

@@ -55,16 +55,16 @@ int run_mock_quartus(int argc, char* argv[]) {
     const std::vector<std::string> required{
         "write_register 12 4", "write_register 12 2", "write_register 7 6",
         "write_register 7 1", "write_register 13", "write_register 14",
-        "write_register 15", "write_register 16", "read_register 38", "read_register 47"
+        "write_register 15", "write_register 16", "write_register 52 3",
+        "write_register 53 2", "write_register 54", "write_register 55",
+        "write_register 56", "read_register 38", "read_register 47"
     };
     std::string missing;
     for (const auto& token : required) {
         if (generated_script.find(token) == std::string::npos)
             missing += " " + token;
     }
-    if (!script || !missing.empty() ||
-        generated_script.find("write_register 52") != std::string::npos ||
-        generated_script.find("read_register 52") != std::string::npos) {
+    if (!script || !missing.empty()) {
         std::cout << "FPGA_ERROR TRANSPORT generated batch script is invalid:" << missing << '\n';
         return 1;
     }
@@ -138,6 +138,8 @@ void test_mock_batches_and_faults() {
         const auto& instructions = backend->last_instructions();
         require(instructions.front().opcode == FpgaIsaOpcode::LoadScene,
                 "mock instruction stream did not begin with LOAD_SCENE");
+        require(instructions.front().scene.circles.size() == FPGA_MAX_OBJECTS - 1,
+                "default scene did not preserve its three circle descriptors");
         std::size_t ray_cursor = 0;
         std::vector<std::uint8_t> batch_sizes;
         for (std::size_t cursor = 1; cursor < instructions.size(); cursor += 5) {
@@ -181,6 +183,52 @@ void test_mock_batches_and_faults() {
                     std::to_string(mock_frame[pixel].z));
     }
 
+    constants::set_image_dimensions(2, 1);
+    auto four_object_backend = std::make_shared<MockBackend>();
+    FpgaRenderer four_object_renderer(four_object_backend);
+    four_object_renderer.set_camera_pos(Vector2(0.0, 0.0));
+    four_object_renderer.set_scene({
+        Circle(Vector2(20.0, 20.0), 0.0, Vector3(1.0, 0.0, 0.0)),
+        Circle(Vector2(30.0, 30.0), 0.0, Vector3(0.0, 1.0, 0.0)),
+        Circle(Vector2(40.0, 40.0), 0.0, Vector3(0.0, 0.0, 1.0)),
+        Circle(Vector2(0.0, 2.0), 0.5, Vector3(1.0, 0.0, 1.0))
+    });
+    const auto four_object_frame = four_object_renderer.render_frame();
+    require(four_object_backend->last_instructions().front().scene.circles.size() == 4,
+            "custom four-object scene was not passed to the backend");
+    require(four_object_frame[1].x == 1.0 && four_object_frame[1].y == 0.0 &&
+            four_object_frame[1].z == 1.0,
+            "fourth object hit did not map to its configured color");
+
+    for (std::size_t object_count = 1; object_count <= 2; ++object_count) {
+        auto backend = std::make_shared<MockBackend>();
+        FpgaRenderer renderer(backend);
+        std::vector<Circle> circles;
+        for (std::size_t object = 0; object < object_count; ++object)
+            circles.emplace_back(Vector2(10.0 + static_cast<double>(object), 10.0), 0.5,
+                                 Vector3(1.0, 1.0, 1.0));
+        renderer.set_scene(std::move(circles));
+        renderer.render_frame();
+        require(backend->last_instructions().front().scene.circles.size() == object_count,
+                "custom scene size was not preserved by the host backend");
+    }
+
+    try {
+        four_object_renderer.set_scene(std::vector<Circle>(FPGA_MAX_OBJECTS + 1,
+            Circle(Vector2(0.0, 1.0), 0.5, Vector3(1.0, 1.0, 1.0))));
+        throw std::runtime_error("scene larger than FPGA capacity was accepted");
+    } catch (const FpgaRendererError& error) {
+        require(error.code() == FpgaErrorCode::InvalidInput,
+                    "oversized scene returned the wrong error code");
+    }
+    try {
+        four_object_renderer.set_scene({});
+        throw std::runtime_error("empty FPGA scene was accepted");
+    } catch (const FpgaRendererError& error) {
+        require(error.code() == FpgaErrorCode::InvalidInput,
+                    "empty scene returned the wrong error code");
+    }
+
     const std::array<std::pair<FpgaMockFault, FpgaErrorCode>, 4> faults{{
         {FpgaMockFault::Busy, FpgaErrorCode::ProtocolError},
         {FpgaMockFault::ProtocolError, FpgaErrorCode::ProtocolError},
@@ -202,6 +250,7 @@ void test_mock_batches_and_faults() {
         MockBackend invalid_batch;
         std::vector<FpgaIsaInstruction> invalid_stream(6);
         invalid_stream[0].opcode = FpgaIsaOpcode::LoadScene;
+        invalid_stream[0].scene.circles.push_back({0, 0, 65536});
         invalid_stream[1].opcode = FpgaIsaOpcode::LoadRays;
         invalid_stream[1].rays.resize(1);
         invalid_stream[2].opcode = FpgaIsaOpcode::ConfigureBatch;
