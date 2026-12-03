@@ -127,6 +127,20 @@ module tb_accelerator_register_bank;
             $fatal(1, "write while busy did not set protocol_error");
 
         write_reg(8'd7, 32'd4);
+        write_reg(8'd52, 32'd3);
+        read_reg(8'd7, read_value);
+        if ((read_value & 32'd8) == 0 || accelerator_start !== 1'b0)
+            $fatal(1, "removed ISA command register was not rejected");
+
+        write_reg(8'd7, 32'd4);
+        read_reg(8'd52, read_value);
+        if (read_value !== 32'd0)
+            $fatal(1, "removed ISA command register read did not return zero");
+        read_reg(8'd7, read_value);
+        if ((read_value & 32'd8) == 0)
+            $fatal(1, "removed ISA command register read did not set protocol_error");
+
+        write_reg(8'd7, 32'd4);
         read_reg(8'd53, read_value);
         if (read_value !== 32'd0)
             $fatal(1, "out-of-range read did not return zero");

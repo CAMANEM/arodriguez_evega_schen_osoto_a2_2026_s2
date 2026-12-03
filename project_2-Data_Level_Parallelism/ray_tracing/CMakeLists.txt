@@ -83,9 +83,6 @@ if(BUILD_TESTING)
         ${CMAKE_SOURCE_DIR}/shared/include
         ${CMAKE_CURRENT_SOURCE_DIR}/include
     )
-    target_compile_definitions(fpga_renderer_test PRIVATE
-        DLP_ISA_SVH_PATH="${CMAKE_SOURCE_DIR}/fpga/isa/isa_opcodes.svh"
-    )
     add_test(NAME fpga_renderer_correctness COMMAND fpga_renderer_test)
 
     if(DLP_ENABLE_CUDA)

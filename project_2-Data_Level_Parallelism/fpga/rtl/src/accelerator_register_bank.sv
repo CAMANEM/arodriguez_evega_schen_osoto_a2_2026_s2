@@ -1,5 +1,3 @@
-`include "../../isa/isa_opcodes.svh"
-
 /**
  * @brief Banco de registros del acelerador y buffers de rayos/escena/resultados.
  *
@@ -70,12 +68,10 @@ module accelerator_register_bank (
     localparam logic [7:0] REG_BATCH_DISC_HI_0 = 8'd43;
     localparam logic [7:0] REG_BATCH_HIT_CIRCLE = 8'd47;
     localparam logic [7:0] REG_BATCH_T_NEAR_0   = 8'd48;
-    localparam logic [7:0] REG_ISA_COMMAND      = 8'd52;
-    localparam logic [7:0] MAX_REGISTER_ADDR    = 8'd52;
+    localparam logic [7:0] MAX_REGISTER_ADDR    = 8'd51;
 
     logic done_sticky;
     logic protocol_error;
-    logic [7:0] last_isa_opcode;
     logic [31:0] read_data_system;
     logic [3:0] circle_nibble [0:3];
 
@@ -107,7 +103,6 @@ module accelerator_register_bank (
             REG_BATCH_HIT_CIRCLE: read_data_system = {
                 16'd0, circle_nibble[3], circle_nibble[2], circle_nibble[1], circle_nibble[0]
             };
-            REG_ISA_COMMAND:     read_data_system = {24'd0, last_isa_opcode};
             default: begin
                 read_data_system = 32'd0;
                 if (request_address >= REG_RAY_OX_0 && request_address < REG_RAY_OX_0 + 8'd4)
@@ -163,7 +158,6 @@ module accelerator_register_bank (
             accelerator_start <= 1'b0;
             done_sticky        <= 1'b0;
             protocol_error     <= 1'b0;
-            last_isa_opcode    <= 8'd0;
         end else begin
             accelerator_start <= 1'b0;
 
@@ -228,36 +222,6 @@ module accelerator_register_bank (
                                     done_sticky <= 1'b0;
                                 end
                             end
-                        end
-                        REG_ISA_COMMAND: begin
-                            case (request_data[7:0])
-                                `ISA_SET_SCENE,
-                                `ISA_LOAD_BUFFER,
-                                `ISA_READ_STATUS,
-                                `ISA_READ_OUTPUT: begin
-                                    last_isa_opcode <= request_data[7:0];
-                                end
-                                `ISA_CFG_BATCH: begin
-                                    if (request_data[15:8] == 8'd0 ||
-                                        request_data[15:8] > 8'd4 ||
-                                        request_data[31:16] != 16'd0) begin
-                                        protocol_error <= 1'b1;
-                                    end else begin
-                                        batch_size      <= request_data[15:8];
-                                        last_isa_opcode <= request_data[7:0];
-                                    end
-                                end
-                                `ISA_EXEC_BATCH: begin
-                                    last_isa_opcode <= request_data[7:0];
-                                    if (busy || (batch_size == 8'd0) || (batch_size > 8'd4)) begin
-                                        protocol_error <= 1'b1;
-                                    end else begin
-                                        accelerator_start <= 1'b1;
-                                        done_sticky <= 1'b0;
-                                    end
-                                end
-                                default: protocol_error <= 1'b1;
-                            endcase
                         end
                         default: begin
                             if (request_address >= REG_RAY_OX_0 && request_address < REG_RAY_OX_0 + 8'd4) begin

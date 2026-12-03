@@ -302,13 +302,28 @@ if {($status & 8) == 0} {
 }
 puts "PASS: out-of-range register read rejected"
 
-# ISA register 52: configure and execute a deterministic four-ray batch.
+# Register 52 was removed with the RTL ISA decoder and must now be rejected.
+write_register 7 4
+write_register 52 3
+set status [read_register 7]
+if {($status & 8) == 0} {
+    error "Removed ISA command register write was not rejected."
+}
+write_register 7 4
+set removed_register_value [read_register 52]
+set status [read_register 7]
+if {$removed_register_value != 0 || ($status & 8) == 0} {
+    error "Removed ISA command register read was not rejected."
+}
+puts "PASS: removed ISA command register rejected"
+
+# Configure and execute a deterministic four-ray batch through the register map.
 write_register 7 6
 write_register 4 0
 write_register 5 0
 write_register 6 65536
 
-set isa_batch_inputs {
+set direct_batch_inputs {
     13 -131072
     14 131072
     15 -131072
@@ -326,42 +341,39 @@ set isa_batch_inputs {
     27 0
     28 0
 }
-foreach {address value} $isa_batch_inputs {
+foreach {address value} $direct_batch_inputs {
     write_register $address $value
 }
 
-write_register 52 0x406
-if {[read_register 12] != 4 || [read_register 52] != 6} {
-    error "CFG_BATCH via register 52 did not set batch_size=4 and opcode=0x06."
+write_register 12 4
+if {[read_register 12] != 4} {
+    error "Direct batch-size register did not accept batch_size=4."
 }
-puts "PASS: ISA CFG_BATCH configured four rays"
+puts "PASS: direct batch-size register configured four rays"
 
 write_register 7 6
-write_register 52 3
-if {[read_register 52] != 3} {
-    error "EXEC_BATCH via register 52 did not record opcode=0x03."
-}
+write_register 7 1
 
-set isa_batch_completed 0
+set direct_batch_completed 0
 for {set attempt 0} {$attempt < 100} {incr attempt} {
     set status [read_register 7]
     if {$status & 8} {
-        error [format "ISA batch: FPGA reported protocol error (status 0x%08X)." $status]
+        error [format "Direct-register batch: FPGA reported protocol error (status 0x%08X)." $status]
     }
     if {(($status & 2) != 0) && (($status & 1) == 0)} {
-        set isa_batch_completed 1
+        set direct_batch_completed 1
         break
     }
     after 1
 }
-if {!$isa_batch_completed} {
-    error "ISA batch: timed out."
+if {!$direct_batch_completed} {
+    error "Direct-register batch: timed out."
 }
 if {$status != 6} {
-    error [format "ISA batch: expected status 0x00000006, got 0x%08X." $status]
+    error [format "Direct-register batch: expected status 0x00000006, got 0x%08X." $status]
 }
 
-set isa_batch_expected {
+set direct_batch_expected {
     38 9
     39 0
     40 0
@@ -377,31 +389,31 @@ set isa_batch_expected {
     50 0
     51 131072
 }
-foreach {address expected} $isa_batch_expected {
+foreach {address expected} $direct_batch_expected {
     set actual [read_register $address]
     if {$actual != $expected} {
-        error [format "ISA batch register %d mismatch: expected 0x%08X, got 0x%08X." \
+        error [format "Direct-register batch register %d mismatch: expected 0x%08X, got 0x%08X." \
             $address $expected $actual]
     }
 }
-puts "PASS: ISA EXEC_BATCH four-ray exact outputs"
+puts "PASS: direct-register four-ray exact outputs"
 
-# Invalid CFG_BATCH sizes must preserve the last valid size.
+# Invalid direct batch sizes must preserve the last valid size.
 write_register 7 4
-write_register 52 0x006
+write_register 12 0
 set status [read_register 7]
 if {($status & 8) == 0 || [read_register 12] != 4} {
-    error "CFG_BATCH size 0 was not rejected while preserving batch_size=4."
+    error "Batch size 0 was not rejected while preserving batch_size=4."
 }
-puts "PASS: ISA CFG_BATCH size 0 rejected"
+puts "PASS: direct batch size 0 rejected"
 
 write_register 7 4
-write_register 52 0x506
+write_register 12 5
 set status [read_register 7]
 if {($status & 8) == 0 || [read_register 12] != 4} {
-    error "CFG_BATCH size 5 was not rejected while preserving batch_size=4."
+    error "Batch size 5 was not rejected while preserving batch_size=4."
 }
-puts "PASS: ISA CFG_BATCH size 5 rejected"
+puts "PASS: direct batch size 5 rejected"
 
 device_unlock
 close_device

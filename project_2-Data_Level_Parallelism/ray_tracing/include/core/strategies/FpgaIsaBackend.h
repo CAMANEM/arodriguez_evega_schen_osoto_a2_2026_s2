@@ -26,6 +26,7 @@ private:
     FpgaErrorCode code_;
 };
 
+// Host-side semantic commands; JTagBackend translates them to register accesses.
 enum class FpgaIsaOpcode : std::uint8_t {
     LoadScene = 0x01,
     LoadRays = 0x02,

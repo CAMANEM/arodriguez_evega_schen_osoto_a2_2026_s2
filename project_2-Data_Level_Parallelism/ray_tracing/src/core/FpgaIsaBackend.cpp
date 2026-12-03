@@ -411,8 +411,7 @@ FpgaIsaExecutionResult JTagBackend::execute(
     for (const auto& instruction : instructions) {
         switch (instruction.opcode) {
             case FpgaIsaOpcode::LoadScene: {
-                script << "  ensure_idle LOAD_SCENE\n"
-                       << "  write_register 52 1\n";
+                script << "  ensure_idle LOAD_SCENE\n";
                 if (!scene_loaded_ || !same_scene(instruction.scene, loaded_scene_)) {
                     for (std::size_t i = 0; i < 3; ++i) {
                         script << "  write_register " << (29 + i) << ' '
@@ -427,8 +426,7 @@ FpgaIsaExecutionResult JTagBackend::execute(
                 break;
             }
             case FpgaIsaOpcode::LoadRays:
-                script << "  ensure_idle LOAD_RAYS\n"
-                       << "  write_register 52 2\n";
+                script << "  ensure_idle LOAD_RAYS\n";
                 for (std::size_t lane = 0; lane < instruction.rays.size(); ++lane) {
                     const auto& ray = instruction.rays[lane];
                     script << "  write_register " << (13 + lane) << ' ' << ray.origin_x << "\n"
@@ -440,7 +438,7 @@ FpgaIsaExecutionResult JTagBackend::execute(
                 break;
             case FpgaIsaOpcode::ConfigureBatch:
                 script << "  ensure_idle CFG_BATCH\n"
-                       << "  write_register 52 " << ((instruction.argument << 8) | 6U) << "\n"
+                       << "  write_register 12 " << static_cast<unsigned>(instruction.argument) << "\n"
                        << "  set configured_batch [read_register 12]\n"
                        << "  fail_if_protocol [read_register 7] CFG_BATCH\n"
                        << "  if {$configured_batch != " << static_cast<unsigned>(instruction.argument)
@@ -449,7 +447,7 @@ FpgaIsaExecutionResult JTagBackend::execute(
             case FpgaIsaOpcode::ExecuteBatch:
                 script << "  ensure_idle EXEC_BATCH\n"
                        << "  write_register 7 6\n"
-                       << "  write_register 52 3\n"
+                       << "  write_register 7 1\n"
                        << "  set completed 0\n"
                        << "  for {set attempt 0} {$attempt < " << timeout_polls << "} {incr attempt} {\n"
                        << "    set status [read_register 7]\n"
@@ -460,16 +458,14 @@ FpgaIsaExecutionResult JTagBackend::execute(
                        << "  if {!$completed} { set ::fpga_error_code ACCELERATOR_TIMEOUT; error \"FPGA batch timed out.\" }\n";
                 break;
             case FpgaIsaOpcode::ReadStatus:
-                script << "  write_register 52 4\n"
-                       << "  set status [read_register 7]\n"
+                script << "  set status [read_register 7]\n"
                        << "  fail_if_protocol $status READ_STATUS\n"
                        << "  set cycles_lo [read_register 10]\n"
                        << "  set cycles_hi [read_register 11]\n"
                        << "  puts [format \"FPGA_STATUS %d %08X %08X %08X\" $batch_index $status $cycles_hi $cycles_lo]\n";
                 break;
             case FpgaIsaOpcode::ReadOutput:
-                script << "  write_register 52 5\n"
-                       << "  set output_mask [read_register 38]\n"
+                script << "  set output_mask [read_register 38]\n"
                        << "  set output_word [read_register 47]\n"
                        << "  puts [format \"FPGA_RESULT %d %08X %08X\" $batch_index $output_mask $output_word]\n"
                        << "  incr batch_index\n";
