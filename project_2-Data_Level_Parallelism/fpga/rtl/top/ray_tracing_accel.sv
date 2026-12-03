@@ -31,11 +31,34 @@ module ray_tracing_accel (
     logic [1:0] batch_hit_circle [0:3];
     logic signed [31:0] batch_t_near [0:3];
     logic batch_done;
-    logic jtag_start;
+    logic accelerator_start;
+    logic request_valid;
+    logic request_ready;
+    logic request_write;
+    logic [7:0] request_address;
+    logic [31:0] request_data;
+    logic [31:0] response_data;
 
-    virtual_jtag_register jtag_register (
+    virtual_jtag_transport jtag_transport (
         .clk_sys(clk_50mhz),
         .reset_n(reset_n),
+        .request_valid(request_valid),
+        .request_ready(request_ready),
+        .request_write(request_write),
+        .request_address(request_address),
+        .request_data(request_data),
+        .response_data(response_data)
+    );
+
+    accelerator_register_bank register_bank (
+        .clk_sys(clk_50mhz),
+        .reset_n(reset_n),
+        .request_valid(request_valid),
+        .request_ready(request_ready),
+        .request_write(request_write),
+        .request_address(request_address),
+        .request_data(request_data),
+        .response_data(response_data),
         .busy(busy),
         .done(done),
         .hit(hit),
@@ -61,13 +84,13 @@ module ray_tracing_accel (
         .batch_discriminant(batch_discriminant),
         .batch_hit_circle(batch_hit_circle),
         .batch_t_near(batch_t_near),
-        .jtag_start(jtag_start)
+        .accelerator_start(accelerator_start)
     );
 
     control_unit controller (
         .clk(clk_50mhz),
         .reset_n(reset_n),
-        .start(jtag_start),
+        .start(accelerator_start),
         .compute_done(batch_done),
         .exec_start(control_exec_start),
         .busy(busy),
