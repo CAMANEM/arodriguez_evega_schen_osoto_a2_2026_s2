@@ -73,6 +73,7 @@ module ray_intersection_lane #(
     logic signed [64:0] b_sum_q32;
     logic signed [65:0] b_twice_sum_q32;
     logic signed [64:0] c_sum_q32;
+    logic signed [64:0] c_full_q32;
     logic signed [64:0] a_q16_shifted;
     logic signed [65:0] b_q16_shifted;
     logic signed [64:0] c_q16_shifted;
@@ -144,7 +145,7 @@ module ray_intersection_lane #(
                          ((scene_count > MAX_OBJECTS) ? MAX_OBJECTS[2:0] : scene_count);
         a_sum_q32 = {dx_squared_reg[63], dx_squared_reg} +
                     {dy_squared_reg[63], dy_squared_reg};
-        a_q16_shifted = $signed(a_sum_q32) >>> 16;
+        a_q16_shifted = ($signed(a_sum_q32) + 65'sd32768) >>> 16;
         a_q16_next = a_q16_shifted[63:0];
         a_extended = {{64{a_q16_stage[63]}}, a_q16_stage};
 
@@ -153,10 +154,15 @@ module ray_intersection_lane #(
         b_twice_sum_q32 = {b_sum_q32, 1'b0};
         c_sum_q32 = {ocx_squared_reg[63], ocx_squared_reg} +
                     {ocy_squared_reg[63], ocy_squared_reg};
-        b_q16_shifted = $signed(b_twice_sum_q32) >>> 16;
+        c_full_q32 = c_sum_q32 -
+                 ($signed({{33{prep_r2[31]}}, prep_r2}) <<< 16);
+        b_q16_shifted = (b_twice_sum_q32 >= 0) ?
+                ($signed(b_twice_sum_q32) + 66'sd32768) >>> 16 :
+                ($signed(b_twice_sum_q32) - 66'sd32768) >>> 16;
         b_q16_next = b_q16_shifted[63:0];
-        c_q16_shifted = ($signed(c_sum_q32) >>> 16) -
-                        $signed({{33{prep_r2[31]}}, prep_r2});
+        c_q16_shifted = (c_full_q32 >= 0) ?
+                ($signed(c_full_q32) + 65'sd32768) >>> 16 :
+                ($signed(c_full_q32) - 65'sd32768) >>> 16;
         c_q16_next = c_q16_shifted[63:0];
         b_extended = {{64{b_q16_stage[63]}}, b_q16_stage};
         c_extended = {{64{c_q16_stage[63]}}, c_q16_stage};

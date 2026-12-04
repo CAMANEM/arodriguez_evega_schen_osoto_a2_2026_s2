@@ -355,16 +355,33 @@ runs/warmups para el tiempo de demostración. Si `quartus_stp` no está en
 `DLP_QUARTUS_STP=/ruta/a/quartus_stp`. El wrapper `scripts/run_cuda_sweep.sh`
 sigue disponible por compatibilidad y delega al mismo runner.
 
-La corrida física provisional del 2026-12-04 está archivada en
-[`results/final/4lane-assumed-correctness-limited-20261204/`](results/final/4lane-assumed-correctness-limited-20261204/).
-Incluye secuencial, SIMD, CUDA y FPGA en 17×19, 32×32 y 64×32, con un warmup,
-tres repeticiones y verificación RGB aprobada. Se ejecutó declarando cuatro
-lanes por instrucción del equipo, pero el SOF no fue identificado: metadata la
-marca `assumed`, no `verified`. El intento 64×64 falló la comparación RGB en el
-píxel 2631 y está conservado por separado en
-[`results/final/4lane-assumed-20261204/`](results/final/4lane-assumed-20261204/);
-no se incluye en los resúmenes ni permite extrapolar a 128×128 o 256×256.
-Estos datos no satisfacen todavía el criterio de SOF verificado del ticket.
+La campaña física verificada del 2026-12-04 está archivada en
+[`results/final/4lane-verified-valid-subset-20261204/`](results/final/4lane-verified-valid-subset-20261204/).
+Incluye secuencial, SIMD, CUDA y FPGA en 17×19, 32×32 y 64×64, un warmup,
+tres repeticiones y comparación RGB exacta aprobada en cada resolución. Usa
+el SOF de cuatro lanes con SHA-256
+`13693b5a240581d0cffe32a3afe0abb0fca5e0158c60e170a72d7d31d1131636`.
+La carpeta contiene muestras, logs, metadata, `sweep_summary.csv`,
+`ray_counts.csv` y las cinco gráficas SVG. La resolución 64×64 se repitió en
+una campaña independiente; ambas reportaron 124499 ciclos FPGA por frame.
+
+También se intentó la lista completa. En 128×128 la FPGA difirió del baseline
+en el píxel 2091; 256×256 no se ejecutó después de ese fallo. El intento fallido
+se conserva en
+[`results/final/4lane-rounded-verified-20261204/128x128/benchmark.log`](results/final/4lane-rounded-verified-20261204/128x128/benchmark.log).
+La entrada FPGA usa Q16.16, mientras CPU/SIMD/CUDA calculan en `double`; la
+cuantización puede cambiar la clasificación de rayos casi tangentes. Por eso
+el resumen enlazado excluye 128×128 y no se extrapola a tamaños mayores. La
+campaña cumple tres tamaños crecientes y el intento de ampliar quedó registrado,
+pero no representa resultados correctos para las cinco resoluciones previstas.
+
+Artefactos principales: [resumen y métricas](results/final/4lane-verified-valid-subset-20261204/sweep_summary.csv),
+[rayos por resolución](results/final/4lane-verified-valid-subset-20261204/ray_counts.csv),
+[tiempos](results/final/4lane-verified-valid-subset-20261204/frame_time.svg),
+[speedup](results/final/4lane-verified-valid-subset-20261204/speedup.svg),
+[throughput](results/final/4lane-verified-valid-subset-20261204/scalability.svg),
+[latencia JTAG](results/final/4lane-verified-valid-subset-20261204/fpga_jtag_latency.svg)
+y [ciclos FPGA](results/final/4lane-verified-valid-subset-20261204/fpga_hardware_cycles.svg).
 
 El runner comprueba todas las filas, los tiempos y la coincidencia entre
 estadísticas de muestras y resúmenes; rechaza CSV incompletos, configuraciones

@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="620" viewBox="0 0 1000 620">
+<rect width="100%" height="100%" fill="white"/>
+<text x="500" y="38" text-anchor="middle" font-family="sans-serif" font-size="22" font-weight="bold">Speedup frente al baseline secuencial</text>
+<text x="510" y="585" text-anchor="middle" font-family="sans-serif" font-size="15">Rayos N = W × H (escala logarítmica)</text>
+<text x="25" y="310" text-anchor="middle" font-family="sans-serif" font-size="15" transform="rotate(-90 25 310)">Speedup (×)</text>
+<line x1="100" y1="500.00" x2="920" y2="500.00" stroke="#ddd"/>
+<text x="90" y="504.00" text-anchor="end" font-family="sans-serif" font-size="12">0</text>
+<line x1="100" y1="422.00" x2="920" y2="422.00" stroke="#ddd"/>
+<text x="90" y="426.00" text-anchor="end" font-family="sans-serif" font-size="12">1.45</text>
+<line x1="100" y1="344.00" x2="920" y2="344.00" stroke="#ddd"/>
+<text x="90" y="348.00" text-anchor="end" font-family="sans-serif" font-size="12">2.89</text>
+<line x1="100" y1="266.00" x2="920" y2="266.00" stroke="#ddd"/>
+<text x="90" y="270.00" text-anchor="end" font-family="sans-serif" font-size="12">4.34</text>
+<line x1="100" y1="188.00" x2="920" y2="188.00" stroke="#ddd"/>
+<text x="90" y="192.00" text-anchor="end" font-family="sans-serif" font-size="12">5.79</text>
+<line x1="100" y1="110.00" x2="920" y2="110.00" stroke="#ddd"/>
+<text x="90" y="114.00" text-anchor="end" font-family="sans-serif" font-size="12">7.24</text>
+<line x1="100.00" y1="110" x2="100.00" y2="500" stroke="#eee"/>
+<text x="100.00" y="522" text-anchor="middle" font-family="sans-serif" font-size="12">323</text>
+<line x1="472.48" y1="110" x2="472.48" y2="500" stroke="#eee"/>
+<text x="472.48" y="522" text-anchor="middle" font-family="sans-serif" font-size="12">1024</text>
+<line x1="920.00" y1="110" x2="920.00" y2="500" stroke="#eee"/>
+<text x="920.00" y="522" text-anchor="middle" font-family="sans-serif" font-size="12">4096</text>
+<polyline fill="none" stroke="#4C72B0" stroke-width="2" points="100.00,494.78 472.48,493.82 920.00,478.35"/>
+<g><title>cuda 17x19: 0.0969456 ± 0.103403</title>
+<line x1="100.00" y1="500.00" x2="100.00" y2="489.20" stroke="#4C72B0" stroke-width="1.5"/>
+<line x1="96.00" y1="500.00" x2="104.00" y2="500.00" stroke="#4C72B0"/>
+<line x1="96.00" y1="489.20" x2="104.00" y2="489.20" stroke="#4C72B0"/>
+<circle cx="100.00" cy="494.78" r="4" fill="#4C72B0"/></g>
+<g><title>cuda 32x32: 0.114623 ± 0.0265561</title>
+<line x1="472.48" y1="495.25" x2="472.48" y2="492.39" stroke="#4C72B0" stroke-width="1.5"/>
+<line x1="468.48" y1="495.25" x2="476.48" y2="495.25" stroke="#4C72B0"/>
+<line x1="468.48" y1="492.39" x2="476.48" y2="492.39" stroke="#4C72B0"/>
+<circle cx="472.48" cy="493.82" r="4" fill="#4C72B0"/></g>
+<g><title>cuda 64x64: 0.401659 ± 0.104899</title>
+<line x1="920.00" y1="484.01" x2="920.00" y2="472.70" stroke="#4C72B0" stroke-width="1.5"/>
+<line x1="916.00" y1="484.01" x2="924.00" y2="484.01" stroke="#4C72B0"/>
+<line x1="916.00" y1="472.70" x2="924.00" y2="472.70" stroke="#4C72B0"/>
+<circle cx="920.00" cy="478.35" r="4" fill="#4C72B0"/></g>
+<polyline fill="none" stroke="#DD8452" stroke-width="2" points="100.00,500.00 472.48,500.00 920.00,500.00"/>
+<g><title>fpga 17x19: 7.2188e-06 ± 7.69218e-06</title>
+<line x1="100.00" y1="500.00" x2="100.00" y2="500.00" stroke="#DD8452" stroke-width="1.5"/>
+<line x1="96.00" y1="500.00" x2="104.00" y2="500.00" stroke="#DD8452"/>
+<line x1="96.00" y1="500.00" x2="104.00" y2="500.00" stroke="#DD8452"/>
+<circle cx="100.00" cy="500.00" r="4" fill="#DD8452"/></g>
+<g><title>fpga 32x32: 3.44652e-06 ± 8.01097e-07</title>
+<line x1="472.48" y1="500.00" x2="472.48" y2="500.00" stroke="#DD8452" stroke-width="1.5"/>
+<line x1="468.48" y1="500.00" x2="476.48" y2="500.00" stroke="#DD8452"/>
+<line x1="468.48" y1="500.00" x2="476.48" y2="500.00" stroke="#DD8452"/>
+<circle cx="472.48" cy="500.00" r="4" fill="#DD8452"/></g>
+<g><title>fpga 64x64: 4.32644e-06 ± 1.07726e-06</title>
+<line x1="920.00" y1="500.00" x2="920.00" y2="500.00" stroke="#DD8452" stroke-width="1.5"/>
+<line x1="916.00" y1="500.00" x2="924.00" y2="500.00" stroke="#DD8452"/>
+<line x1="916.00" y1="500.00" x2="924.00" y2="500.00" stroke="#DD8452"/>
+<circle cx="920.00" cy="500.00" r="4" fill="#DD8452"/></g>
+<polyline fill="none" stroke="#55A868" stroke-width="2" points="100.00,446.11 472.48,446.11 920.00,446.11"/>
+<g><title>sequential 17x19: 1 ± 0</title>
+<line x1="100.00" y1="446.11" x2="100.00" y2="446.11" stroke="#55A868" stroke-width="1.5"/>
+<line x1="96.00" y1="446.11" x2="104.00" y2="446.11" stroke="#55A868"/>
+<line x1="96.00" y1="446.11" x2="104.00" y2="446.11" stroke="#55A868"/>
+<circle cx="100.00" cy="446.11" r="4" fill="#55A868"/></g>
+<g><title>sequential 32x32: 1 ± 0</title>
+<line x1="472.48" y1="446.11" x2="472.48" y2="446.11" stroke="#55A868" stroke-width="1.5"/>
+<line x1="468.48" y1="446.11" x2="476.48" y2="446.11" stroke="#55A868"/>
+<line x1="468.48" y1="446.11" x2="476.48" y2="446.11" stroke="#55A868"/>
+<circle cx="472.48" cy="446.11" r="4" fill="#55A868"/></g>
+<g><title>sequential 64x64: 1 ± 0</title>
+<line x1="920.00" y1="446.11" x2="920.00" y2="446.11" stroke="#55A868" stroke-width="1.5"/>
+<line x1="916.00" y1="446.11" x2="924.00" y2="446.11" stroke="#55A868"/>
+<line x1="916.00" y1="446.11" x2="924.00" y2="446.11" stroke="#55A868"/>
+<circle cx="920.00" cy="446.11" r="4" fill="#55A868"/></g>
+<polyline fill="none" stroke="#C44E52" stroke-width="2" points="100.00,336.07 472.48,436.31 920.00,440.56"/>
+<g><title>simd 17x19: 3.04182 ± 3.41943</title>
+<line x1="100.00" y1="500.00" x2="100.00" y2="151.79" stroke="#C44E52" stroke-width="1.5"/>
+<line x1="96.00" y1="500.00" x2="104.00" y2="500.00" stroke="#C44E52"/>
+<line x1="96.00" y1="151.79" x2="104.00" y2="151.79" stroke="#C44E52"/>
+<circle cx="100.00" cy="336.07" r="4" fill="#C44E52"/></g>
+<g><title>simd 32x32: 1.18175 ± 0.432396</title>
+<line x1="472.48" y1="459.62" x2="472.48" y2="413.01" stroke="#C44E52" stroke-width="1.5"/>
+<line x1="468.48" y1="459.62" x2="476.48" y2="459.62" stroke="#C44E52"/>
+<line x1="468.48" y1="413.01" x2="476.48" y2="413.01" stroke="#C44E52"/>
+<circle cx="472.48" cy="436.31" r="4" fill="#C44E52"/></g>
+<g><title>simd 64x64: 1.10286 ± 0.43002</title>
+<line x1="920.00" y1="463.74" x2="920.00" y2="417.39" stroke="#C44E52" stroke-width="1.5"/>
+<line x1="916.00" y1="463.74" x2="924.00" y2="463.74" stroke="#C44E52"/>
+<line x1="916.00" y1="417.39" x2="924.00" y2="417.39" stroke="#C44E52"/>
+<circle cx="920.00" cy="440.56" r="4" fill="#C44E52"/></g>
+<line x1="70.00" y1="82" x2="94.00" y2="82" stroke="#4C72B0" stroke-width="2"/>
+<text x="100.00" y="87" font-family="sans-serif" font-size="13">cuda</text>
+<line x1="295.00" y1="82" x2="319.00" y2="82" stroke="#DD8452" stroke-width="2"/>
+<text x="325.00" y="87" font-family="sans-serif" font-size="13">fpga</text>
+<line x1="520.00" y1="82" x2="544.00" y2="82" stroke="#55A868" stroke-width="2"/>
+<text x="550.00" y="87" font-family="sans-serif" font-size="13">sequential</text>
+<line x1="745.00" y1="82" x2="769.00" y2="82" stroke="#C44E52" stroke-width="2"/>
+<text x="775.00" y="87" font-family="sans-serif" font-size="13">simd</text>
+</svg>
