@@ -1,8 +1,10 @@
+import argparse
 import csv
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fpga_sweep
@@ -148,6 +150,90 @@ class FpgaSweepTests(unittest.TestCase):
             fpga_sweep.parse_resolutions("17x19 17x19")
         with self.assertRaisesRegex(ValueError, "limits"):
             fpga_sweep.parse_resolutions("46340x46341")
+
+    def test_fpga_configuration_requires_lanes_only_when_fpga_is_included(self):
+        """@brief Reject missing, invalid, and incompatible FPGA settings."""
+        args = argparse.Namespace(
+            model="all", fpga_lanes=None, fpga_sof_id=None,
+        )
+        self.assertIsNone(fpga_sweep.resolve_fpga_config(args, False))
+        with self.assertRaisesRegex(ValueError, "require --fpga-lanes"):
+            fpga_sweep.resolve_fpga_config(args, True)
+
+        args.fpga_lanes = 3
+        with self.assertRaisesRegex(ValueError, "require --fpga-lanes"):
+            fpga_sweep.resolve_fpga_config(args, True)
+        with self.assertRaisesRegex(ValueError, "require FPGA"):
+            fpga_sweep.resolve_fpga_config(args, False)
+
+    def test_fpga_lane_commands_preserve_common_benchmark_parameters(self):
+        """@brief Verify 2/4-lane commands preserve sweep dimensions and counts."""
+        args = argparse.Namespace(
+            benchmark=self.root / "rt_benchmark", model="all",
+            warmups=2, runs=5,
+        )
+        output = self.root / "17x19"
+        for lanes in (2, 4):
+            config = {
+                "lanes": lanes, "sof_id": "sof-rev-a",
+                "device": "DE1-SoC", "clock_mhz": "50",
+            }
+            command = fpga_sweep.build_benchmark_command(
+                args, 17, 19, output, config, True
+            )
+            self.assertIn("--include-fpga", command)
+            self.assertEqual(command[command.index("--fpga-lanes") + 1], str(lanes))
+            self.assertEqual(command[command.index("--width") + 1], "17")
+            self.assertEqual(command[command.index("--height") + 1], "19")
+            self.assertEqual(command[command.index("--warmup") + 1], "2")
+            self.assertEqual(command[command.index("--runs") + 1], "5")
+
+    def test_fpga_configuration_is_written_to_results_and_stays_constant(self):
+        """@brief Verify campaign FPGA metadata is recorded and immutable."""
+        config = {
+            "lanes": 4, "sof_id": "sof-sha256:abc123",
+            "device": "DE1-SoC", "clock_mhz": "50",
+        }
+        for width, height in self.resolutions:
+            fpga_sweep.record_fpga_config(
+                self.root / f"{width}x{height}", "all", config
+            )
+        data = fpga_sweep.compute_sweep(
+            self.root, self.resolutions, 1, 3, config
+        )
+        summary_path = fpga_sweep.write_summaries(self.root, data, 1, 3)
+        with (self.root / "17x19" / "fpga_benchmark.csv").open(
+                newline="", encoding="utf-8") as source:
+            benchmark_row = next(csv.DictReader(source))
+        self.assertEqual(benchmark_row["fpga_lanes"], "4")
+        self.assertEqual(benchmark_row["fpga_sof_id"], "sof-sha256:abc123")
+
+        with summary_path.open(newline="", encoding="utf-8") as source:
+            fpga_rows = [row for row in csv.DictReader(source)
+                         if row["model"] == "fpga"]
+        self.assertTrue(all(row["fpga_lanes"] == "4" for row in fpga_rows))
+        self.assertTrue(all(row["fpga_device"] == "DE1-SoC" for row in fpga_rows))
+
+        changed_csv = self.root / "64x64" / "fpga_benchmark.csv"
+        text = changed_csv.read_text(encoding="utf-8").replace(",4,sof-sha256", ",2,sof-sha256")
+        changed_csv.write_text(text, encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "fpga_lanes"):
+            fpga_sweep.compute_sweep(
+                self.root, self.resolutions, 1, 3, config
+            )
+
+    def test_non_fpga_metadata_does_not_claim_fpga_hardware(self):
+        """@brief Ensure CPU/SIMD/CUDA-only sweeps omit FPGA metadata."""
+        args = argparse.Namespace(
+            benchmark=self.root / "rt_benchmark", model="all",
+            warmups=1, runs=3,
+        )
+        with patch.object(fpga_sweep, "command_output", return_value="unavailable"):
+            metadata = fpga_sweep.collect_metadata(
+                args, self.resolutions, None
+            )
+        self.assertFalse(metadata["include_fpga"])
+        self.assertNotIn("fpga", metadata)
 
 
 if __name__ == "__main__":

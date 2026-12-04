@@ -319,15 +319,27 @@ Se puede escoger un subconjunto para una validación física inicial:
 
 ```bash
 DLP_SWEEP_RESOLUTIONS="17x19 32x32" DLP_SWEEP_MODEL=all \
-    DLP_SWEEP_INCLUDE_FPGA=1 python3 scripts/fpga_sweep.py
+    DLP_SWEEP_INCLUDE_FPGA=1 python3 scripts/fpga_sweep.py \
+    --fpga-lanes 4 --fpga-sof-id "sha256:SOF_CHECKSUM"
 ```
 
 FPGA se excluye por defecto. `DLP_SWEEP_INCLUDE_FPGA=1` requiere una DE1-SoC
 conectada y Quartus STP/USB-Blaster disponible, y se combina con
 `DLP_SWEEP_MODEL=all` para comparar y verificar cada frame contra los otros
-modelos. La ejecución física puede tardar mucho más que CPU/GPU, especialmente
-en las resoluciones mayores; ajusta la lista o runs/warmups para el tiempo de
-demostración. Si `quartus_stp` no está en `PATH`, define
+modelos. Toda campaña FPGA exige `--fpga-lanes 2` o `--fpga-lanes 4`; también
+se puede definir `DLP_SWEEP_FPGA_LANES`. Informa opcionalmente la revisión,
+nombre o checksum del bitstream con `--fpga-sof-id` o
+`DLP_SWEEP_FPGA_SOF_ID`. `DLP_FPGA_DEVICE` y `DLP_FPGA_CLOCK_MHZ` permiten
+declarar el dispositivo y reloj (por defecto se usa el dispositivo del QSF y
+50 MHz). Los valores se guardan en `sweep_metadata.json`, cada
+`run_metadata.json`, los CSV FPGA por resolución y `sweep_summary.csv`; se
+validan para que no cambien entre resoluciones. La declaración de lanes/SOF
+no detecta ni verifica el bitstream programado: el operador debe comprobar que
+el SOF conectado corresponde a esa configuración. Sin FPGA, no se necesita ni
+se registra configuración FPGA. La ejecución física puede tardar mucho más
+que CPU/GPU, especialmente en las resoluciones mayores; ajusta la lista o
+runs/warmups para el tiempo de demostración. Si `quartus_stp` no está en
+`PATH`, define
 `DLP_QUARTUS_STP=/ruta/a/quartus_stp`. El wrapper `scripts/run_cuda_sweep.sh`
 sigue disponible por compatibilidad y delega al mismo runner.
 
@@ -335,8 +347,9 @@ El runner comprueba todas las filas, los tiempos y la coincidencia entre
 estadísticas de muestras y resúmenes; rechaza CSV incompletos, configuraciones
 incompatibles y modelos que falten entre resoluciones. Guarda `benchmark.log`,
 `run_metadata.json` y `sweep_metadata.json` con comando, duración, revisión
-Git, configuración del build, CPU/GPU, toolchain, dispositivo FPGA y reloj
-configurado. Produce `sweep_summary.csv` (media, desviación, mínimo, máximo,
+Git, configuración del build, CPU/GPU y toolchain; en campañas FPGA registra
+lanes declaradas, identificador SOF informado, dispositivo y reloj configurado.
+Produce `sweep_summary.csv` (media, desviación, mínimo, máximo,
 speedup, throughput y, por separado, latencia JTAG y ciclos hardware), además
 de `ray_counts.csv`, que deja explícito N = W × H.
 
