@@ -327,27 +327,25 @@ static void write_comparison_summary_csv(
     std::ofstream f(path);
     if (!f) throw std::runtime_error("could not open summary CSV: " + path);
     f << std::setprecision(12);
-            f << "model,role,rays,width,height,repetitions,warmups,mean_s,stddev_s,min_s,max_s,"
-                "speedup_vs_sequential,"
-                "efficiency_vs_sequential,improvement_percent_vs_sequential";
-            write_metadata_header(f);
-            f << '\n';
+    f << "model,role,rays,width,height,repetitions,warmups,mean_s,stddev_s,min_s,max_s,"
+          "speedup_vs_sequential,"
+          "efficiency_vs_sequential,improvement_percent_vs_sequential";
+    write_metadata_header(f);
+    f << '\n';
 
     for (const auto& summary : summaries) {
-           const bool is_baseline = summary.model == "sequential";
-           const dlp::RunStats& stats = summary.stats;
-           const double speedup = is_baseline ? 1.0 : baseline->stats.mean_s / stats.mean_s;
+        const bool is_baseline = summary.model == "sequential";
+        const dlp::RunStats& stats = summary.stats;
+        const double speedup = is_baseline ? 1.0 : baseline->stats.mean_s / stats.mean_s;
         const double efficiency = speedup / summary.metadata.parallelism_units;
         const double improvement_percent = (speedup - 1.0) * 100.0;
-           f << summary.model << ',' << (is_baseline ? "baseline" : "experiment") << ','
-            << rays << ',' << width << ',' << height << ',' << stats.runs << ',' << warmups << ','
+        f << summary.model << ',' << (is_baseline ? "baseline" : "experiment") << ','
+          << rays << ',' << width << ',' << height << ',' << stats.runs << ',' << warmups << ','
           << stats.mean_s << ',' << stats.stddev_s << ','
-            << stats.min_s << ',' << stats.max_s << ','
-                    << summary.metadata.parallelism_units << ','
-                    << csv_escape(summary.metadata.parallelism_unit) << ','
-                    << speedup << ',' << efficiency << ',' << improvement_percent;
-                write_metadata_values(f, summary.metadata, "comparison");
-                f << '\n';
+          << stats.min_s << ',' << stats.max_s << ','
+          << speedup << ',' << efficiency << ',' << improvement_percent;
+        write_metadata_values(f, summary.metadata, "comparison");
+        f << '\n';
     }
 }
 
