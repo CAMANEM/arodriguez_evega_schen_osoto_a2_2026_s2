@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="620" viewBox="0 0 1000 620">
+<rect width="100%" height="100%" fill="white"/>
+<text x="500" y="38" text-anchor="middle" font-family="sans-serif" font-size="22" font-weight="bold">FPGA: ciclos internos de hardware</text>
+<text x="510" y="585" text-anchor="middle" font-family="sans-serif" font-size="15">Rayos N = W × H (escala logarítmica)</text>
+<text x="25" y="310" text-anchor="middle" font-family="sans-serif" font-size="15" transform="rotate(-90 25 310)">Ciclos por frame</text>
+<line x1="100" y1="500.00" x2="920" y2="500.00" stroke="#ddd"/>
+<text x="90" y="504.00" text-anchor="end" font-family="sans-serif" font-size="12">0</text>
+<line x1="100" y1="422.00" x2="920" y2="422.00" stroke="#ddd"/>
+<text x="90" y="426.00" text-anchor="end" font-family="sans-serif" font-size="12">2.79e+04</text>
+<line x1="100" y1="344.00" x2="920" y2="344.00" stroke="#ddd"/>
+<text x="90" y="348.00" text-anchor="end" font-family="sans-serif" font-size="12">5.58e+04</text>
+<line x1="100" y1="266.00" x2="920" y2="266.00" stroke="#ddd"/>
+<text x="90" y="270.00" text-anchor="end" font-family="sans-serif" font-size="12">8.37e+04</text>
+<line x1="100" y1="188.00" x2="920" y2="188.00" stroke="#ddd"/>
+<text x="90" y="192.00" text-anchor="end" font-family="sans-serif" font-size="12">1.12e+05</text>
+<line x1="100" y1="110.00" x2="920" y2="110.00" stroke="#ddd"/>
+<text x="90" y="114.00" text-anchor="end" font-family="sans-serif" font-size="12">1.39e+05</text>
+<line x1="100.00" y1="110" x2="100.00" y2="500" stroke="#eee"/>
+<text x="100.00" y="522" text-anchor="middle" font-family="sans-serif" font-size="12">323</text>
+<line x1="472.48" y1="110" x2="472.48" y2="500" stroke="#eee"/>
+<text x="472.48" y="522" text-anchor="middle" font-family="sans-serif" font-size="12">1024</text>
+<line x1="920.00" y1="110" x2="920.00" y2="500" stroke="#eee"/>
+<text x="920.00" y="522" text-anchor="middle" font-family="sans-serif" font-size="12">4096</text>
+<polyline fill="none" stroke="#4C72B0" stroke-width="2" points="100.00,468.60 472.48,405.28 920.00,151.79"/>
+<g><title>fpga 17x19: 11227 ± 0</title>
+<line x1="100.00" y1="468.60" x2="100.00" y2="468.60" stroke="#4C72B0" stroke-width="1.5"/>
+<line x1="96.00" y1="468.60" x2="104.00" y2="468.60" stroke="#4C72B0"/>
+<line x1="96.00" y1="468.60" x2="104.00" y2="468.60" stroke="#4C72B0"/>
+<circle cx="100.00" cy="468.60" r="4" fill="#4C72B0"/></g>
+<g><title>fpga 32x32: 33865 ± 0</title>
+<line x1="472.48" y1="405.28" x2="472.48" y2="405.28" stroke="#4C72B0" stroke-width="1.5"/>
+<line x1="468.48" y1="405.28" x2="476.48" y2="405.28" stroke="#4C72B0"/>
+<line x1="468.48" y1="405.28" x2="476.48" y2="405.28" stroke="#4C72B0"/>
+<circle cx="472.48" cy="405.28" r="4" fill="#4C72B0"/></g>
+<g><title>fpga 64x64: 124499 ± 0</title>
+<line x1="920.00" y1="151.79" x2="920.00" y2="151.79" stroke="#4C72B0" stroke-width="1.5"/>
+<line x1="916.00" y1="151.79" x2="924.00" y2="151.79" stroke="#4C72B0"/>
+<line x1="916.00" y1="151.79" x2="924.00" y2="151.79" stroke="#4C72B0"/>
+<circle cx="920.00" cy="151.79" r="4" fill="#4C72B0"/></g>
+<line x1="70.00" y1="82" x2="94.00" y2="82" stroke="#4C72B0" stroke-width="2"/>
+<text x="100.00" y="87" font-family="sans-serif" font-size="13">fpga</text>
+</svg>

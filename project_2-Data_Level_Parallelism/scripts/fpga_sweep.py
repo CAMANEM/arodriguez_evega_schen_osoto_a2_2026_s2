@@ -170,24 +170,51 @@ def validate_summary(directory, models):
         raise ValueError(f"missing comparison summary: {summary_path}")
     with summary_path.open(newline="", encoding="utf-8") as source:
         reader = csv.DictReader(source)
-        required = {"model", "mean_s", "stddev_s", "min_s", "max_s"}
+        required = {
+            "model", "mean_s", "stddev_s", "min_s", "max_s",
+            "speedup_vs_sequential", "efficiency_vs_sequential",
+            "parallelism_units", "parallelism_unit",
+        }
         if reader.fieldnames is None or not required.issubset(reader.fieldnames):
             raise ValueError(f"incomplete comparison summary: {summary_path}")
         rows = list(reader)
     if len(rows) != len(models) or {row["model"] for row in rows} != set(models):
         raise ValueError(f"model set differs from raw CSVs: {summary_path}")
     for row in rows:
+        model = row["model"]
         for column in ("mean_s", "stddev_s", "min_s", "max_s"):
             value = parse_finite(
                 row, column, summary_path, nonnegative=(column == "stddev_s"),
                 positive=(column != "stddev_s"),
             )
-            measured = models[row["model"]][column]
+            measured = models[model][column]
             if not math.isclose(value, measured, rel_tol=1e-8, abs_tol=1e-12):
                 raise ValueError(f"{column} differs from raw samples in {summary_path}")
+        units = parse_integer(row, "parallelism_units", summary_path, minimum=1)
+        unit = row["parallelism_unit"].strip()
+        if not unit:
+            raise ValueError(f"parallelism_unit is empty in {summary_path}")
+        baseline_mean = models["sequential"]["mean_s"]
+        expected_speedup = baseline_mean / models[model]["mean_s"]
+        speedup = parse_finite(row, "speedup_vs_sequential", summary_path,
+                                positive=True)
+        efficiency = parse_finite(row, "efficiency_vs_sequential", summary_path,
+                                  positive=True)
+        if not math.isclose(speedup, expected_speedup, rel_tol=1e-8, abs_tol=1e-12):
+            raise ValueError(f"speedup differs from raw samples in {summary_path}")
+        expected_efficiency = expected_speedup / units
+        if not math.isclose(efficiency, expected_efficiency,
+                            rel_tol=1e-8, abs_tol=1e-12):
+            raise ValueError(f"efficiency differs from speedup and units in {summary_path}")
+        models[model].update({
+            "parallelism_units": units,
+            "parallelism_unit": unit,
+            "efficiency_vs_sequential": efficiency,
+        })
 
 
-def compute_sweep(results_dir, resolutions, warmups, repetitions):
+def compute_sweep(results_dir, resolutions, warmups, repetitions,
+                  fpga_config=None):
     data = []
     expected_models = None
     hardware_by_model = {}
@@ -210,13 +237,36 @@ def compute_sweep(results_dir, resolutions, warmups, repetitions):
                 model_path = directory / "benchmark.csv"
             metadata = _read_model_metadata(model_path)
             for key in ("hardware", "model_config", "compiler", "compiler_version",
-                        "build_type", "build_flags", "cuda_arch"):
+                        "build_type", "build_flags", "cuda_arch",
+                        "parallelism_units", "parallelism_unit",
+                        "fpga_lanes", "fpga_sof_id", "fpga_device",
+                        "fpga_clock_mhz", "fpga_sof_verified_by_operator",
+                        "fpga_sof_verification_status"):
                 value = metadata.get(key)
                 previous = hardware_by_model.setdefault((model, key), value)
                 if value != previous:
                     raise ValueError(
                         f"{key} changed for {model} across resolutions"
                     )
+            if model == "fpga" and fpga_config is not None:
+                expected_config = {
+                    "fpga_lanes": fpga_config["lanes"],
+                    "fpga_sof_id": fpga_config["sof_id"] or "",
+                    "fpga_device": fpga_config["device"],
+                    "fpga_clock_mhz": fpga_config["clock_mhz"],
+                    "fpga_sof_verified_by_operator": str(
+                        fpga_config["sof_verified_by_operator"]
+                    ).lower(),
+                    "fpga_sof_verification_status": fpga_config[
+                        "sof_verification_status"
+                    ],
+                }
+                for key, expected_value in expected_config.items():
+                    if metadata.get(key) != str(expected_value):
+                        raise ValueError(f"{key} differs from campaign configuration")
+                if metadata.get("parallelism_units") not in (None, str(fpga_config["lanes"])):
+                    raise ValueError("benchmark FPGA lanes differ from campaign")
+                models[model].update(expected_config)
             _validate_model_summary(directory, model, models[model], width, height,
                                     warmups, repetitions)
         data.append({"width": width, "height": height,
@@ -284,9 +334,14 @@ def write_summaries(results_dir, data, warmups, repetitions):
     summary_fields = [
         "width", "height", "rays", "model", "warmups", "repetitions",
         "mean_s", "stddev_s", "min_s", "max_s", "speedup_vs_sequential",
-        "speedup_stddev", "throughput_rays_s", "throughput_stddev_rays_s",
+        "speedup_stddev", "parallelism_units", "parallelism_unit",
+        "efficiency_vs_sequential", "throughput_rays_s",
+        "throughput_stddev_rays_s",
         "fpga_jtag_latency_mean_ms", "fpga_jtag_latency_stddev_ms",
         "fpga_hardware_cycles_mean", "fpga_hardware_cycles_stddev",
+        "fpga_lanes", "fpga_sof_id", "fpga_device", "fpga_clock_mhz",
+        "fpga_sof_verified_by_operator",
+        "fpga_sof_verification_status",
     ]
     with summary_path.open("w", newline="", encoding="utf-8") as output:
         writer = csv.DictWriter(output, fieldnames=summary_fields)
@@ -334,12 +389,27 @@ def write_summaries(results_dir, data, warmups, repetitions):
                     "min_s": result["min_s"], "max_s": result["max_s"],
                     "speedup_vs_sequential": speedup,
                     "speedup_stddev": speedup_stddev,
+                    "parallelism_units": result.get("parallelism_units", ""),
+                    "parallelism_unit": result.get("parallelism_unit", ""),
+                    "efficiency_vs_sequential": result.get(
+                        "efficiency_vs_sequential", ""
+                    ),
                     "throughput_rays_s": throughput,
                     "throughput_stddev_rays_s": throughput_stddev,
                     "fpga_jtag_latency_mean_ms": jtag_mean,
                     "fpga_jtag_latency_stddev_ms": jtag_stddev,
                     "fpga_hardware_cycles_mean": cycles_mean,
                     "fpga_hardware_cycles_stddev": cycles_stddev,
+                    "fpga_lanes": result.get("fpga_lanes", ""),
+                    "fpga_sof_id": result.get("fpga_sof_id", ""),
+                    "fpga_device": result.get("fpga_device", ""),
+                    "fpga_clock_mhz": result.get("fpga_clock_mhz", ""),
+                    "fpga_sof_verified_by_operator": result.get(
+                        "fpga_sof_verified_by_operator", ""
+                    ),
+                    "fpga_sof_verification_status": result.get(
+                        "fpga_sof_verification_status", ""
+                    ),
                 })
 
     with (results_dir / "ray_counts.csv").open(
@@ -519,7 +589,7 @@ def command_output(command, timeout=8):
         return f"unavailable: {error}"
 
 
-def collect_metadata(args, resolutions, include_fpga):
+def collect_metadata(args, resolutions, fpga_config):
     git_revision = command_output(["git", "-C", str(PROJECT_DIR), "rev-parse", "HEAD"])
     git_status = command_output([
         "git", "-C", str(PROJECT_DIR), "status", "--porcelain",
@@ -539,18 +609,11 @@ def collect_metadata(args, resolutions, include_fpga):
             cpu_clock_mhz = f"{int(frequency_path.read_text().strip()) / 1000:.2f}"
         except (OSError, ValueError):
             cpu_clock_mhz = None
-    qsf_path = PROJECT_DIR / "fpga" / "quartus_project" / "ray_tracing_accel.qsf"
-    configured_device = None
-    if qsf_path.is_file():
-        for line in qsf_path.read_text(encoding="utf-8", errors="replace").splitlines():
-            if "set_global_assignment -name DEVICE " in line:
-                configured_device = line.rsplit(" ", 1)[-1].strip('"')
-                break
-    return {
+    metadata = {
         "created_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
         "benchmark": str(args.benchmark.resolve()),
         "model": args.model,
-        "include_fpga": include_fpga,
+        "include_fpga": fpga_config is not None,
         "resolutions": [
             {"width": width, "height": height, "rays": width * height}
             for width, height in resolutions
@@ -573,17 +636,168 @@ def collect_metadata(args, resolutions, include_fpga):
                                           "--format=csv,noheader"]),
             "nvcc": command_output(["nvcc", "--version"]),
         },
-        "fpga": {
-            "device": os.environ.get(
-                "DLP_FPGA_DEVICE",
-                configured_device or "Terasic DE1-SoC; Cyclone V 5CSEMA5F31C6",
-            ),
-            "clock_mhz": os.environ.get("DLP_FPGA_CLOCK_MHZ", "50"),
-            "quartus_stp": os.environ.get("DLP_QUARTUS_STP", "quartus_stp"),
-        },
         "python": sys.version,
         "sweep_script": str(Path(__file__).resolve()),
     }
+    if fpga_config is not None:
+        metadata["fpga"] = {
+            **fpga_config,
+            "quartus_stp": os.environ.get("DLP_QUARTUS_STP", "quartus_stp"),
+        }
+    return metadata
+
+
+def resolve_fpga_config(args, include_fpga):
+    """Resolve and validate the operator-declared FPGA setup.
+
+    @param args Parsed command-line arguments for this sweep.
+    @param include_fpga Whether --include-fpga was requested for model all.
+    @return A constant FPGA configuration dictionary, or None without FPGA.
+    @throws ValueError If FPGA-only settings are absent or used incompatibly.
+    """
+    fpga_enabled = args.model == "fpga" or include_fpga
+    lanes = args.fpga_lanes
+    sof_id = args.fpga_sof_id
+    confirm_sof = args.confirm_fpga_sof
+    assume_sof = args.assume_fpga_sof
+    if not fpga_enabled:
+        if lanes is not None or sof_id is not None or confirm_sof or assume_sof:
+            raise ValueError("FPGA configuration options require FPGA in the sweep")
+        return None
+    if lanes not in (2, 4):
+        raise ValueError("FPGA sweeps require --fpga-lanes 2 or 4")
+    if confirm_sof == assume_sof:
+        raise ValueError(
+            "choose exactly one: --confirm-fpga-sof or --assume-fpga-sof"
+        )
+    if confirm_sof and (sof_id is None or not sof_id.strip()):
+        raise ValueError(
+            "verified FPGA sweeps require --fpga-sof-id with the SOF identifier"
+        )
+    if sof_id is not None:
+        sof_id = sof_id.strip()
+        if not sof_id:
+            raise ValueError("--fpga-sof-id must not be empty")
+
+    qsf_path = PROJECT_DIR / "fpga" / "quartus_project" / "ray_tracing_accel.qsf"
+    configured_device = None
+    if qsf_path.is_file():
+        for line in qsf_path.read_text(encoding="utf-8", errors="replace").splitlines():
+            if "set_global_assignment -name DEVICE " in line:
+                configured_device = line.rsplit(" ", 1)[-1].strip('"')
+                break
+    device = os.environ.get(
+        "DLP_FPGA_DEVICE",
+        configured_device or "Terasic DE1-SoC; Cyclone V 5CSEMA5F31C6",
+    ).strip()
+    clock_mhz = os.environ.get("DLP_FPGA_CLOCK_MHZ", "50").strip()
+    try:
+        if not device or not math.isfinite(float(clock_mhz)) or float(clock_mhz) <= 0:
+            raise ValueError
+    except ValueError as error:
+        raise ValueError("DLP_FPGA_DEVICE and DLP_FPGA_CLOCK_MHZ must be valid") from error
+    return {
+        "lanes": lanes,
+        "sof_id": sof_id,
+        "device": device,
+        "clock_mhz": clock_mhz,
+        "sof_verified_by_operator": confirm_sof,
+        "sof_verification_status": "verified" if confirm_sof else "assumed",
+    }
+
+
+def record_fpga_config(directory, model, config):
+    """Attach the campaign's FPGA declaration to its benchmark result CSVs.
+
+    @param directory Per-resolution directory containing benchmark outputs.
+    @param model Selected benchmark model.
+    @param config Validated FPGA campaign configuration.
+    @throws ValueError If benchmark metadata reports a different lane count.
+    """
+    benchmark_path = directory / (
+        "fpga_benchmark.csv" if model == "all" else "benchmark.csv"
+    )
+    summary_path = directory / "fpga_summary.csv"
+    fields = {
+        "fpga_lanes": config["lanes"],
+        "fpga_sof_id": config["sof_id"] or "",
+        "fpga_device": config["device"],
+        "fpga_clock_mhz": config["clock_mhz"],
+        "fpga_sof_verified_by_operator": str(
+            config["sof_verified_by_operator"]
+        ).lower(),
+        "fpga_sof_verification_status": config["sof_verification_status"],
+    }
+    with benchmark_path.open(newline="", encoding="utf-8") as source:
+        reader = csv.DictReader(source)
+        if reader.fieldnames is None:
+            raise ValueError(f"benchmark CSV has no header: {benchmark_path}")
+        rows = list(reader)
+        fieldnames = list(reader.fieldnames)
+    if not rows:
+        raise ValueError(f"benchmark CSV has no samples: {benchmark_path}")
+    first_row = rows[0]
+    if "parallelism_units" in first_row:
+        try:
+            actual_lanes = int(first_row["parallelism_units"])
+        except (TypeError, ValueError) as error:
+            raise ValueError(f"invalid FPGA lane metadata: {benchmark_path}") from error
+        if actual_lanes != config["lanes"]:
+            raise ValueError(f"benchmark FPGA lanes differ from campaign: {benchmark_path}")
+
+    for field in fields:
+        if field not in fieldnames:
+            fieldnames.append(field)
+    write_configured_csv(benchmark_path, rows, fieldnames, fields)
+    if summary_path.is_file():
+        with summary_path.open(newline="", encoding="utf-8") as source:
+            reader = csv.DictReader(source)
+            summary_fields = list(reader.fieldnames or [])
+            summary_rows = list(reader)
+        for field in fields:
+            if field not in summary_fields:
+                summary_fields.append(field)
+        write_configured_csv(summary_path, summary_rows, summary_fields, fields)
+
+
+def write_configured_csv(path, rows, fieldnames, fields):
+    """Rewrite a CSV while adding the supplied campaign metadata columns.
+
+    @param path CSV output path to update.
+    @param rows Existing CSV rows.
+    @param fieldnames Ordered CSV columns, including new metadata columns.
+    @param fields Metadata values to add to every row.
+    """
+    with path.open("w", newline="", encoding="utf-8") as output:
+        writer = csv.DictWriter(output, fieldnames=fieldnames)
+        writer.writeheader()
+        for row in rows:
+            writer.writerow({**row, **fields})
+
+
+def build_benchmark_command(args, width, height, directory, fpga_config,
+                            include_fpga):
+    """Build the exact benchmark invocation for one sweep resolution.
+
+    @param args Parsed command-line arguments for this sweep.
+    @param width Image width in pixels.
+    @param height Image height in pixels.
+    @param directory Per-resolution output directory.
+    @param fpga_config Validated FPGA campaign configuration, if enabled.
+    @param include_fpga Whether FPGA is included alongside model all.
+    @return Argument vector ready for subprocess execution.
+    """
+    command = [
+        str(args.benchmark.resolve()), "--model", args.model,
+        "--width", str(width), "--height", str(height),
+        "--warmup", str(args.warmups), "--runs", str(args.runs),
+        "--output", str(directory / "benchmark.csv"),
+    ]
+    if include_fpga:
+        command.append("--include-fpga")
+    if fpga_config is not None:
+        command.extend(("--fpga-lanes", str(fpga_config["lanes"])))
+    return command
 
 
 def run_sweep(args):
@@ -592,18 +806,20 @@ def run_sweep(args):
     if args.runs < 1 or args.warmups < 0:
         raise ValueError("runs must be > 0 and warmups must be >= 0")
     resolutions = parse_resolutions(args.resolutions)
-    include_fpga = os.environ.get("DLP_SWEEP_INCLUDE_FPGA", "0")
-    if include_fpga not in ("0", "1"):
+    include_fpga_value = os.environ.get("DLP_SWEEP_INCLUDE_FPGA", "0")
+    if include_fpga_value not in ("0", "1"):
         raise ValueError("DLP_SWEEP_INCLUDE_FPGA must be 0 or 1")
-    if include_fpga == "1" and args.model != "all":
+    include_fpga = include_fpga_value == "1"
+    if include_fpga and args.model != "all":
         raise ValueError("FPGA inclusion requires --model all")
+    fpga_config = resolve_fpga_config(args, include_fpga)
 
     results_dir = args.results_dir
     if results_dir is None:
         stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         results_dir = PROJECT_DIR / "results" / "fpga_validation" / "sweeps" / stamp
     results_dir.mkdir(parents=True, exist_ok=False)
-    metadata = collect_metadata(args, resolutions, include_fpga == "1")
+    metadata = collect_metadata(args, resolutions, fpga_config)
     metadata["results_dir"] = str(results_dir.resolve())
     (results_dir / "sweep_metadata.json").write_text(
         json.dumps(metadata, indent=2, sort_keys=True) + "\n", encoding="utf-8"
@@ -612,14 +828,9 @@ def run_sweep(args):
     for width, height in resolutions:
         directory = results_dir / f"{width}x{height}"
         directory.mkdir(parents=False, exist_ok=False)
-        command = [
-            str(args.benchmark.resolve()), "--model", args.model,
-            "--width", str(width), "--height", str(height),
-            "--warmup", str(args.warmups), "--runs", str(args.runs),
-            "--output", str(directory / "benchmark.csv"),
-        ]
-        if include_fpga == "1":
-            command.append("--include-fpga")
+        command = build_benchmark_command(
+            args, width, height, directory, fpga_config, include_fpga
+        )
         print(f"Running {width}x{height} ({width * height} rays): "
               f"{shlex.join(command)}", flush=True)
         log_path = directory / "benchmark.log"
@@ -637,36 +848,61 @@ def run_sweep(args):
                 print(line, end="", flush=True)
                 log.write(line)
             return_code = process.wait()
+        run_metadata = {
+            "command": command,
+            "started_utc": started_utc,
+            "duration_seconds": time.monotonic() - start,
+            "return_code": return_code,
+            "width": width,
+            "height": height,
+            "rays": width * height,
+            "warmups": args.warmups,
+            "repetitions": args.runs,
+        }
+        if fpga_config is not None:
+            run_metadata["fpga"] = fpga_config
         (directory / "run_metadata.json").write_text(
-            json.dumps({
-                "command": command,
-                "started_utc": started_utc,
-                "duration_seconds": time.monotonic() - start,
-                "return_code": return_code,
-                "width": width,
-                "height": height,
-                "rays": width * height,
-                "warmups": args.warmups,
-                "repetitions": args.runs,
-            }, indent=2) + "\n", encoding="utf-8"
+            json.dumps(run_metadata, indent=2) + "\n", encoding="utf-8"
         )
         if return_code != 0:
             raise RuntimeError(
                 f"benchmark failed for {width}x{height} (exit {return_code}); "
                 f"see {log_path}"
             )
+        if fpga_config is not None:
+            record_fpga_config(directory, args.model, fpga_config)
         log_text = log_path.read_text(encoding="utf-8")
         if args.model == "all" and "Frame verification passed:" not in log_text:
             raise ValueError(
                 f"frame comparison did not pass at {width}x{height}; see {log_path}"
             )
 
-    data = compute_sweep(results_dir, resolutions, args.warmups, args.runs)
+    data = compute_sweep(
+        results_dir, resolutions, args.warmups, args.runs, fpga_config
+    )
+    validate_campaign_models(data, args.model, include_fpga)
     write_summaries(results_dir, data, args.warmups, args.runs)
     write_plots(results_dir, data)
     print(f"Sweep summary: {results_dir / 'sweep_summary.csv'}")
     print(f"Plots: {results_dir}/*.svg")
     return results_dir
+
+
+def validate_campaign_models(data, model, include_fpga):
+    """Reject an all-model campaign if any requested implementation is absent."""
+    if model != "all":
+        return
+    required = {"sequential", "simd", "cuda"}
+    if include_fpga:
+        required.add("fpga")
+    for resolution in data:
+        missing = required - set(resolution["models"])
+        if missing:
+            width, height = resolution["width"], resolution["height"]
+            raise ValueError(
+                f"incomplete all-model campaign at {width}x{height}; "
+                f"missing: {', '.join(sorted(missing))}"
+            )
 
 
 def main(argv=None):
@@ -682,6 +918,23 @@ def main(argv=None):
                         choices=("all", *DEFAULT_MODELS))
     parser.add_argument("--resolutions", default=os.environ.get("DLP_SWEEP_RESOLUTIONS"),
                         help="space-separated WIDTHxHEIGHT values")
+    parser.add_argument(
+        "--fpga-lanes", type=int, choices=(2, 4),
+        default=os.environ.get("DLP_SWEEP_FPGA_LANES"),
+        help="declared FPGA ray lanes (required when FPGA is included)",
+    )
+    parser.add_argument(
+        "--fpga-sof-id", default=os.environ.get("DLP_SWEEP_FPGA_SOF_ID"),
+        help="operator-reported SOF revision, filename, or checksum",
+    )
+    parser.add_argument(
+        "--confirm-fpga-sof", action="store_true",
+        help="confirm the programmed SOF and lane count were checked on the board",
+    )
+    parser.add_argument(
+        "--assume-fpga-sof", action="store_true",
+        help="run provisionally with declared lanes; metadata remains unverified",
+    )
     args = parser.parse_args(argv)
     try:
         run_sweep(args)

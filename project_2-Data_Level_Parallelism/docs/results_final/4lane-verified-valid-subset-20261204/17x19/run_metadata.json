@@ -1,0 +1,36 @@
+{
+  "command": [
+    "/home/oscar/Documents/GitHub/arodriguez_evega_schen_osoto_a2_2026_s2/project_2-Data_Level_Parallelism/build-cuda/ray_tracing/rt_benchmark",
+    "--model",
+    "all",
+    "--width",
+    "17",
+    "--height",
+    "19",
+    "--warmup",
+    "1",
+    "--runs",
+    "3",
+    "--output",
+    "results/final/4lane-rounded-verified-20261204/17x19/benchmark.csv",
+    "--include-fpga",
+    "--fpga-lanes",
+    "4"
+  ],
+  "started_utc": "2026-12-04T16:40:53.735420+00:00",
+  "duration_seconds": 8.80480693600839,
+  "return_code": 0,
+  "width": 17,
+  "height": 19,
+  "rays": 323,
+  "warmups": 1,
+  "repetitions": 3,
+  "fpga": {
+    "lanes": 4,
+    "sof_id": "sha256:13693b5a240581d0cffe32a3afe0abb0fca5e0158c60e170a72d7d31d1131636",
+    "device": "5CSEMA5F31C6",
+    "clock_mhz": "50",
+    "sof_verified_by_operator": true,
+    "sof_verification_status": "verified"
+  }
+}

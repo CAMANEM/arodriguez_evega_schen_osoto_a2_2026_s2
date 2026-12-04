@@ -1,8 +1,10 @@
+import argparse
 import csv
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fpga_sweep
@@ -48,6 +50,14 @@ class FpgaSweepTests(unittest.TestCase):
                         })
                 mean = sum(samples) / len(samples)
                 deviation = fpga_sweep.statistics.stdev(samples)
+                parallelism_units = 1 if model == "sequential" else 4
+                parallelism_unit = {
+                    "sequential": "scalar worker",
+                    "simd": "AVX2 lanes",
+                    "fpga": "ray lanes",
+                }[model]
+                baseline_mean = summary_rows[0]["mean_s"] if summary_rows else mean
+                speedup = baseline_mean / mean
                 model_summary = {
                     "model": model, "rays": rays, "width": width,
                     "height": height, "repetitions": 3, "warmups": 1,
@@ -55,6 +65,10 @@ class FpgaSweepTests(unittest.TestCase):
                     "min_s": min(samples), "max_s": max(samples),
                     "fpga_jtag_latency_mean_ms": 10 if model == "fpga" else "",
                     "fpga_hardware_cycles_mean": 502 if model == "fpga" else "",
+                    "speedup_vs_sequential": speedup,
+                    "efficiency_vs_sequential": speedup / parallelism_units,
+                    "parallelism_units": parallelism_units,
+                    "parallelism_unit": parallelism_unit,
                 }
                 with (directory / f"{model}_summary.csv").open(
                         "w", newline="", encoding="utf-8") as output:
@@ -64,6 +78,8 @@ class FpgaSweepTests(unittest.TestCase):
                 summary_rows.append(model_summary)
             comparison_fields = (
                 "model", "mean_s", "stddev_s", "min_s", "max_s",
+                "speedup_vs_sequential", "efficiency_vs_sequential",
+                "parallelism_units", "parallelism_unit",
             )
             with (directory / "summary_benchmark.csv").open(
                     "w", newline="", encoding="utf-8") as output:
@@ -89,6 +105,11 @@ class FpgaSweepTests(unittest.TestCase):
         self.assertTrue(all(float(row["fpga_hardware_cycles_mean"]) > 0
                             for row in fpga_rows))
         self.assertTrue(all(float(row["stddev_s"]) > 0 for row in fpga_rows))
+        simd_row = next(row for row in rows
+                if row["model"] == "simd" and row["rays"] == "4096")
+        self.assertEqual(simd_row["parallelism_units"], "4")
+        self.assertEqual(simd_row["parallelism_unit"], "AVX2 lanes")
+        self.assertAlmostEqual(float(simd_row["efficiency_vs_sequential"]), 0.125)
         self.assertTrue((self.root / "ray_counts.csv").is_file())
         self.assertIn("y1=", (self.root / "frame_time.svg").read_text())
         self.assertTrue((self.root / "speedup.svg").is_file())
@@ -136,6 +157,14 @@ class FpgaSweepTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "model set differs at 32x32"):
             fpga_sweep.compute_sweep(self.root, self.resolutions, 1, 3)
 
+    def test_all_model_campaign_rejects_missing_implementations(self):
+        data = fpga_sweep.compute_sweep(self.root, self.resolutions, 1, 3)
+        with self.assertRaisesRegex(ValueError, "missing: cuda"):
+            fpga_sweep.validate_campaign_models(data, "all", True)
+        for resolution in data:
+            resolution["models"]["cuda"] = resolution["models"]["simd"]
+        fpga_sweep.validate_campaign_models(data, "all", True)
+
     def test_incomplete_csv_is_rejected(self):
         bad_csv = self.root / "17x19" / "simd_benchmark.csv"
         bad_csv.write_text("model,rays,wall_time_s\nsimd,323,0.1\n",
@@ -148,6 +177,137 @@ class FpgaSweepTests(unittest.TestCase):
             fpga_sweep.parse_resolutions("17x19 17x19")
         with self.assertRaisesRegex(ValueError, "limits"):
             fpga_sweep.parse_resolutions("46340x46341")
+
+    def test_fpga_configuration_requires_lanes_only_when_fpga_is_included(self):
+        """@brief Reject missing, invalid, and incompatible FPGA settings."""
+        args = argparse.Namespace(
+            model="all", fpga_lanes=None, fpga_sof_id=None,
+            confirm_fpga_sof=False, assume_fpga_sof=False,
+        )
+        self.assertIsNone(fpga_sweep.resolve_fpga_config(args, False))
+        with self.assertRaisesRegex(ValueError, "require --fpga-lanes"):
+            fpga_sweep.resolve_fpga_config(args, True)
+
+        args.fpga_lanes = 3
+        with self.assertRaisesRegex(ValueError, "require --fpga-lanes"):
+            fpga_sweep.resolve_fpga_config(args, True)
+        args.fpga_lanes = 4
+        with self.assertRaisesRegex(ValueError, "choose exactly one"):
+            fpga_sweep.resolve_fpga_config(args, True)
+        args.assume_fpga_sof = True
+        config = fpga_sweep.resolve_fpga_config(args, True)
+        self.assertEqual(config["sof_verification_status"], "assumed")
+        self.assertFalse(config["sof_verified_by_operator"])
+        args.assume_fpga_sof = False
+        args.confirm_fpga_sof = True
+        with self.assertRaisesRegex(ValueError, "require --fpga-sof-id"):
+            fpga_sweep.resolve_fpga_config(args, True)
+        args.fpga_sof_id = "sof-rev-a"
+        config = fpga_sweep.resolve_fpga_config(args, True)
+        self.assertTrue(config["sof_verified_by_operator"])
+        self.assertEqual(config["sof_verification_status"], "verified")
+        with self.assertRaisesRegex(ValueError, "require FPGA"):
+            args.confirm_fpga_sof = True
+            fpga_sweep.resolve_fpga_config(args, False)
+
+    def test_fpga_lane_commands_preserve_common_benchmark_parameters(self):
+        """@brief Verify 2/4-lane commands preserve sweep dimensions and counts."""
+        args = argparse.Namespace(
+            benchmark=self.root / "rt_benchmark", model="all",
+            warmups=2, runs=5,
+        )
+        output = self.root / "17x19"
+        for lanes in (2, 4):
+            config = {
+                "lanes": lanes, "sof_id": "sof-rev-a",
+                "device": "DE1-SoC", "clock_mhz": "50",
+            }
+            command = fpga_sweep.build_benchmark_command(
+                args, 17, 19, output, config, True
+            )
+            self.assertIn("--include-fpga", command)
+            self.assertEqual(command[command.index("--fpga-lanes") + 1], str(lanes))
+            self.assertEqual(command[command.index("--width") + 1], "17")
+            self.assertEqual(command[command.index("--height") + 1], "19")
+            self.assertEqual(command[command.index("--warmup") + 1], "2")
+            self.assertEqual(command[command.index("--runs") + 1], "5")
+
+    def test_fpga_configuration_is_written_to_results_and_stays_constant(self):
+        """@brief Verify campaign FPGA metadata is recorded and immutable."""
+        config = {
+            "lanes": 4, "sof_id": "sof-sha256:abc123",
+            "device": "DE1-SoC", "clock_mhz": "50",
+            "sof_verified_by_operator": True,
+            "sof_verification_status": "verified",
+        }
+        for width, height in self.resolutions:
+            fpga_sweep.record_fpga_config(
+                self.root / f"{width}x{height}", "all", config
+            )
+        data = fpga_sweep.compute_sweep(
+            self.root, self.resolutions, 1, 3, config
+        )
+        summary_path = fpga_sweep.write_summaries(self.root, data, 1, 3)
+        with (self.root / "17x19" / "fpga_benchmark.csv").open(
+                newline="", encoding="utf-8") as source:
+            benchmark_row = next(csv.DictReader(source))
+        self.assertEqual(benchmark_row["fpga_lanes"], "4")
+        self.assertEqual(benchmark_row["fpga_sof_id"], "sof-sha256:abc123")
+        self.assertEqual(benchmark_row["fpga_sof_verified_by_operator"], "true")
+        self.assertEqual(benchmark_row["fpga_sof_verification_status"], "verified")
+
+        with summary_path.open(newline="", encoding="utf-8") as source:
+            fpga_rows = [row for row in csv.DictReader(source)
+                         if row["model"] == "fpga"]
+        self.assertTrue(all(row["fpga_lanes"] == "4" for row in fpga_rows))
+        self.assertTrue(all(row["fpga_sof_verified_by_operator"] == "true"
+                    for row in fpga_rows))
+        self.assertTrue(all(row["fpga_device"] == "DE1-SoC" for row in fpga_rows))
+
+        changed_csv = self.root / "64x64" / "fpga_benchmark.csv"
+        text = changed_csv.read_text(encoding="utf-8").replace(",4,sof-sha256", ",2,sof-sha256")
+        changed_csv.write_text(text, encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "fpga_lanes"):
+            fpga_sweep.compute_sweep(
+                self.root, self.resolutions, 1, 3, config
+            )
+
+    def test_assumed_fpga_config_is_not_reported_as_verified(self):
+        config = {
+            "lanes": 4, "sof_id": None,
+            "device": "DE1-SoC", "clock_mhz": "50",
+            "sof_verified_by_operator": False,
+            "sof_verification_status": "assumed",
+        }
+        for width, height in self.resolutions:
+            fpga_sweep.record_fpga_config(
+                self.root / f"{width}x{height}", "all", config
+            )
+        data = fpga_sweep.compute_sweep(
+            self.root, self.resolutions, 1, 3, config
+        )
+        summary_path = fpga_sweep.write_summaries(self.root, data, 1, 3)
+        with summary_path.open(newline="", encoding="utf-8") as source:
+            rows = [row for row in csv.DictReader(source)
+                    if row["model"] == "fpga"]
+        self.assertTrue(all(row["fpga_sof_id"] == "" for row in rows))
+        self.assertTrue(all(row["fpga_sof_verified_by_operator"] == "false"
+                            for row in rows))
+        self.assertTrue(all(row["fpga_sof_verification_status"] == "assumed"
+                            for row in rows))
+
+    def test_non_fpga_metadata_does_not_claim_fpga_hardware(self):
+        """@brief Ensure CPU/SIMD/CUDA-only sweeps omit FPGA metadata."""
+        args = argparse.Namespace(
+            benchmark=self.root / "rt_benchmark", model="all",
+            warmups=1, runs=3,
+        )
+        with patch.object(fpga_sweep, "command_output", return_value="unavailable"):
+            metadata = fpga_sweep.collect_metadata(
+                args, self.resolutions, None
+            )
+        self.assertFalse(metadata["include_fpga"])
+        self.assertNotIn("fpga", metadata)
 
 
 if __name__ == "__main__":

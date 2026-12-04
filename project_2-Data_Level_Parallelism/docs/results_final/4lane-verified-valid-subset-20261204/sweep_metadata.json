@@ -1,0 +1,56 @@
+{
+  "benchmark": "/home/oscar/Documents/GitHub/arodriguez_evega_schen_osoto_a2_2026_s2/project_2-Data_Level_Parallelism/build-cuda/ray_tracing/rt_benchmark",
+  "campaign_status": "validated_subset",
+  "created_utc": "2026-12-04T16:40:53.291603+00:00",
+  "excluded_resolutions": {
+    "128x128": "RGB mismatch between sequential and FPGA at pixel 2091; see original campaign log",
+    "256x256": "not run after the 128x128 correctness failure"
+  },
+  "fpga": {
+    "clock_mhz": "50",
+    "device": "5CSEMA5F31C6",
+    "lanes": 4,
+    "quartus_stp": "/opt/intelFPGA_lite/18.1/quartus/bin/quartus_stp",
+    "sof_id": "sha256:13693b5a240581d0cffe32a3afe0abb0fca5e0158c60e170a72d7d31d1131636",
+    "sof_verification_status": "verified",
+    "sof_verified_by_operator": true
+  },
+  "git_revision": "a87c15152c0649dfecdac00f5c60b75604cd6e24",
+  "git_worktree_status": "M project_2-Data_Level_Parallelism/fpga/rtl/src/batch_datapath_ray_intersection.sv |  M project_2-Data_Level_Parallelism/fpga/sim/tb_batch_datapath_ray_intersection_4lane.sv",
+  "host": {
+    "cpu_clock_mhz": "4093.77",
+    "cpu_model": "Intel(R) Core(TM) i7-9750H CPU @ 2.60GHz",
+    "machine": "x86_64",
+    "system": "Linux-7.3.5-arch1-1-x86_64-with-glibc2.44"
+  },
+  "include_fpga": true,
+  "model": "all",
+  "python": "3.14.10 (main, Nov  4 2026, 18:21:50) [GCC 16.2.1 20260810]",
+  "repetitions": 3,
+  "resolutions": [
+    {
+      "height": 19,
+      "rays": 323,
+      "width": 17
+    },
+    {
+      "height": 32,
+      "rays": 1024,
+      "width": 32
+    },
+    {
+      "height": 64,
+      "rays": 4096,
+      "width": 64
+    }
+  ],
+  "results_dir": "/home/oscar/Documents/GitHub/arodriguez_evega_schen_osoto_a2_2026_s2/project_2-Data_Level_Parallelism/results/final/4lane-verified-valid-subset-20261204",
+  "sweep_script": "/home/oscar/Documents/GitHub/arodriguez_evega_schen_osoto_a2_2026_s2/project_2-Data_Level_Parallelism/scripts/fpga_sweep.py",
+  "toolchain": {
+    "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver | Copyright (c) 2005-2025 NVIDIA Corporation | Built on Tue_May_27_02:21:03_PDT_2025 | Cuda compilation tools, release 12.9, V12.9.86",
+    "nvidia_smi": "NVIDIA GeForce GTX 1050, 580.196.07",
+    "quartus_stp": "Quartus Prime Signal Tap | Version 18.1.0 Build 625 09/12/2018 SJ Lite Edition | Copyright (C) 2018  Intel Corporation. All rights reserved.",
+    "usb_blaster": "Bus 001 Device 011: ID 09fb:6010 Altera DE-SoC"
+  },
+  "warmups": 1
+}

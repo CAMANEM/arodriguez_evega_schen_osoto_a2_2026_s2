@@ -319,25 +319,81 @@ Se puede escoger un subconjunto para una validación física inicial:
 
 ```bash
 DLP_SWEEP_RESOLUTIONS="17x19 32x32" DLP_SWEEP_MODEL=all \
-    DLP_SWEEP_INCLUDE_FPGA=1 python3 scripts/fpga_sweep.py
+    DLP_SWEEP_INCLUDE_FPGA=1 python3 scripts/fpga_sweep.py \
+    --fpga-lanes 4 --fpga-sof-id "sha256:SOF_CHECKSUM" \
+    --confirm-fpga-sof
 ```
 
 FPGA se excluye por defecto. `DLP_SWEEP_INCLUDE_FPGA=1` requiere una DE1-SoC
 conectada y Quartus STP/USB-Blaster disponible, y se combina con
 `DLP_SWEEP_MODEL=all` para comparar y verificar cada frame contra los otros
-modelos. La ejecución física puede tardar mucho más que CPU/GPU, especialmente
-en las resoluciones mayores; ajusta la lista o runs/warmups para el tiempo de
-demostración. Si `quartus_stp` no está en `PATH`, define
+modelos. Toda campaña FPGA exige `--fpga-lanes 2` o `--fpga-lanes 4`; también
+se puede definir `DLP_SWEEP_FPGA_LANES`. Informa opcionalmente la revisión,
+nombre o checksum del bitstream con `--fpga-sof-id` o
+`DLP_SWEEP_FPGA_SOF_ID`; el identificador es obligatorio cuando se incluye
+FPGA. Para una campaña verificada, usa `--confirm-fpga-sof` solo después de
+comprobar en la placa que el SOF corresponde a los lanes declarados, e informa
+su identificador. El runner no detecta automáticamente el bitstream. Si aún no
+se conoce el SOF pero se autoriza una medición provisional, usa
+`--assume-fpga-sof` sin identificador: metadata y CSV indicarán
+`fpga_sof_verification_status=assumed` y
+`fpga_sof_verified_by_operator=false`. Esa corrida no satisface el criterio de
+SOF verificado del ticket y no debe presentarse como resultado final.
+`DLP_FPGA_DEVICE` y `DLP_FPGA_CLOCK_MHZ` permiten
+declarar el dispositivo y reloj (por defecto se usa el dispositivo del QSF y
+50 MHz). Los valores se guardan en `sweep_metadata.json`, cada
+`run_metadata.json`, los CSV FPGA por resolución y `sweep_summary.csv`; se
+validan para que no cambien entre resoluciones. La declaración de lanes/SOF
+no detecta por sí misma el bitstream programado. Toda campaña `--model all`
+requiere que el ejecutable produzca secuencial, SIMD y CUDA; si también se
+incluye FPGA, exige los cuatro modelos y falla si falta alguno. Usa una build
+con CUDA habilitado para la campaña completa. Sin FPGA, no se necesita ni se
+registra configuración FPGA. La ejecución física puede tardar mucho más que
+CPU/GPU, especialmente en las resoluciones mayores; ajusta la lista o
+runs/warmups para el tiempo de demostración. Si `quartus_stp` no está en
+`PATH`, define
 `DLP_QUARTUS_STP=/ruta/a/quartus_stp`. El wrapper `scripts/run_cuda_sweep.sh`
 sigue disponible por compatibilidad y delega al mismo runner.
+
+La campaña física verificada del 2026-12-04 está archivada en
+[`results/final/4lane-verified-valid-subset-20261204/`](results/final/4lane-verified-valid-subset-20261204/).
+Incluye secuencial, SIMD, CUDA y FPGA en 17×19, 32×32 y 64×64, un warmup,
+tres repeticiones y comparación RGB exacta aprobada en cada resolución. Usa
+el SOF de cuatro lanes con SHA-256
+`13693b5a240581d0cffe32a3afe0abb0fca5e0158c60e170a72d7d31d1131636`.
+La carpeta contiene muestras, logs, metadata, `sweep_summary.csv`,
+`ray_counts.csv` y las cinco gráficas SVG. La resolución 64×64 se repitió en
+una campaña independiente; ambas reportaron 124499 ciclos FPGA por frame.
+
+También se intentó la lista completa. En 128×128 la FPGA difirió del baseline
+en el píxel 2091; 256×256 no se ejecutó después de ese fallo. El intento fallido
+se conserva en
+[`results/final/4lane-rounded-verified-20261204/128x128/benchmark.log`](results/final/4lane-rounded-verified-20261204/128x128/benchmark.log).
+La entrada FPGA usa Q16.16, mientras CPU/SIMD/CUDA calculan en `double`; la
+cuantización puede cambiar la clasificación de rayos casi tangentes. Por eso
+el resumen enlazado excluye 128×128 y no se extrapola a tamaños mayores. La
+campaña cumple tres tamaños crecientes y el intento de ampliar quedó registrado,
+pero no representa resultados correctos para las cinco resoluciones previstas.
+
+Artefactos principales: [resumen y métricas](results/final/4lane-verified-valid-subset-20261204/sweep_summary.csv),
+[rayos por resolución](results/final/4lane-verified-valid-subset-20261204/ray_counts.csv),
+[tiempos](results/final/4lane-verified-valid-subset-20261204/frame_time.svg),
+[speedup](results/final/4lane-verified-valid-subset-20261204/speedup.svg),
+[throughput](results/final/4lane-verified-valid-subset-20261204/scalability.svg),
+[latencia JTAG](results/final/4lane-verified-valid-subset-20261204/fpga_jtag_latency.svg)
+y [ciclos FPGA](results/final/4lane-verified-valid-subset-20261204/fpga_hardware_cycles.svg).
 
 El runner comprueba todas las filas, los tiempos y la coincidencia entre
 estadísticas de muestras y resúmenes; rechaza CSV incompletos, configuraciones
 incompatibles y modelos que falten entre resoluciones. Guarda `benchmark.log`,
 `run_metadata.json` y `sweep_metadata.json` con comando, duración, revisión
-Git, configuración del build, CPU/GPU, toolchain, dispositivo FPGA y reloj
-configurado. Produce `sweep_summary.csv` (media, desviación, mínimo, máximo,
-speedup, throughput y, por separado, latencia JTAG y ciclos hardware), además
+Git, configuración del build, CPU/GPU y toolchain; en campañas FPGA registra
+lanes declaradas, identificador SOF informado, confirmación del operador,
+dispositivo y reloj configurado. `sweep_summary.csv` conserva las unidades de
+paralelismo de cada arquitectura y la eficiencia calculada como
+`speedup_vs_sequential / parallelism_units`, además de speedup y throughput.
+Produce `sweep_summary.csv` (media, desviación, mínimo, máximo,
+eficiencia, throughput y, por separado, latencia JTAG y ciclos hardware), además
 de `ray_counts.csv`, que deja explícito N = W × H.
 
 Las gráficas SVG (`frame_time.svg`, `speedup.svg`, `scalability.svg`) incluyen
