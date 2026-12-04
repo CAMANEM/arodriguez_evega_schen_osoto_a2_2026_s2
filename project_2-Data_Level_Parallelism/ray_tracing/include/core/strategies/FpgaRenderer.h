@@ -5,6 +5,7 @@
 #include "geometry/Circle.h"
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -22,15 +23,23 @@ public:
      * @brief Crea el renderer FPGA.
      * @param quartus_stp Ruta de Quartus STP; vacía usa la variable de entorno o el PATH.
      * @param timeout Tiempo máximo de espera de mailbox y cálculo en milisegundos.
+     * @param ray_lanes Cantidad esperada en el SOF cargado; solo se registra como metadata.
      */
     explicit FpgaRenderer(
         std::string quartus_stp = {},
-        std::chrono::milliseconds timeout = std::chrono::seconds(30));
+        std::chrono::milliseconds timeout = std::chrono::seconds(30),
+        std::size_t ray_lanes = 2);
 
-    /** @brief Crea el renderer con un backend ISA inyectado. */
+    /**
+     * @brief Crea el renderer con un backend ISA inyectado.
+     * @param backend Backend que ejecuta las instrucciones semánticas.
+     * @param timeout Tiempo máximo de espera de mailbox y cálculo en milisegundos.
+     * @param ray_lanes Cantidad esperada en el SOF cargado; solo se registra como metadata.
+     */
     explicit FpgaRenderer(
         std::shared_ptr<FpgaIsaBackend> backend,
-        std::chrono::milliseconds timeout = std::chrono::seconds(30));
+        std::chrono::milliseconds timeout = std::chrono::seconds(30),
+        std::size_t ray_lanes = 2);
 
     /** @brief Renderiza el frame row-major en lotes JTAG de hasta cuatro rayos. */
     std::vector<Vector3> render_frame() override;
@@ -38,8 +47,8 @@ public:
     /** @return Identificador del renderer FPGA. */
     std::string get_model_name() const override;
 
-    /** @return Número de lanes de rayos sintetizados en el datapath FPGA. */
-    std::size_t get_parallelism_units() const override { return 2; }
+    /** @return Número de lanes esperado en el bitstream FPGA cargado. */
+    std::size_t get_parallelism_units() const override { return ray_lanes_; }
 
     /** @return Unidad usada para interpretar el grado de paralelismo FPGA. */
     std::string get_parallelism_unit() const override { return "FPGA ray lanes"; }
@@ -59,6 +68,7 @@ public:
 private:
     std::shared_ptr<FpgaIsaBackend> backend_;
     std::chrono::milliseconds timeout_;
+    std::size_t ray_lanes_;
     Vector2 camera_pos_;
     std::vector<Circle> circles_;
     double last_jtag_latency_ms_ = 0.0;

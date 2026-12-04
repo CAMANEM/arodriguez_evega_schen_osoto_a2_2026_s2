@@ -73,7 +73,7 @@ El ejecutable queda en `build-mingw/ray_tracing/rt_benchmark.exe`.
 ```
 rt_benchmark [--width W] [--height H] [--runs N] [--warmup N]
              [--model sequential|simd|cuda|fpga|all] [--output results/benchmark.csv]
-             [--image results/frame.ppm]
+             [--fpga-lanes 2|4] [--image results/frame.ppm]
 ```
 
 | Parametro | Descripción | Default |
@@ -83,6 +83,7 @@ rt_benchmark [--width W] [--height H] [--runs N] [--warmup N]
 | `--model NAME` | Estrategia: `sequential`, `simd` (AVX2), `cuda`, `fpga` o `all` | `sequential` |
 | `--runs N` | Número de ejecuciones medidas | 10 |
 | `--warmup N` | Ejecuciones descartadas antes de medir | 1 |
+| `--fpga-lanes N` | Lanes que se registran en la metadata FPGA (`2` o `4`); debe coincidir con el SOF cargado | 2 |
 | `--output PATH` | Ruta base para CSVs; con `all`, se usa su directorio | `results/benchmark.csv` |
 | `--image PATH` | Guarda el último frame como PPM; con `all`, genera un archivo por modelo | (desactivado) |
 
@@ -103,6 +104,30 @@ el color RGB. Por defecto FPGA se excluye de `--model all` porque requiere una
 DE1-SoC conectada. Para incluirlo en la comparación común con baseline y
 verificación RGB, usa `--model all --include-fpga`; para ejecutarlo solo, usa
 `--model fpga`.
+La FPGA no reporta automáticamente cuántos lanes tiene el bitstream cargado.
+Indica `--fpga-lanes 2` o `--fpga-lanes 4` para que speedup/eficiencia y CSV
+usen la metadata correcta.
+
+Para una comparación pareada de los bitstreams de dos y cuatro lanes, compila
+la variante correspondiente y programa un SOF a la vez. Ejecuta los mismos
+parámetros y guarda cada corrida en un directorio separado:
+
+```bash
+mkdir -p results/final/2lane/log results/final/4lane/log
+DLP_QUARTUS_STP=quartus_stp build/ray_tracing/rt_benchmark \
+  --model all --include-fpga --fpga-lanes 2 --width 8 --height 8 \
+  --warmup 0 --runs 3 --output results/final/2lane/benchmark.csv
+# Programa output_files_4lane/ray_tracing_accel_4lane.sof antes de esta corrida.
+DLP_QUARTUS_STP=quartus_stp build/ray_tracing/rt_benchmark \
+  --model all --include-fpga --fpga-lanes 4 --width 8 --height 8 \
+  --warmup 0 --runs 3 --output results/final/4lane/benchmark.csv
+```
+
+Los dos directorios conservan los mismos resultados secuencial/SIMD como
+baseline. Compara los CSV de FPGA solo después de comprobar coincidencia RGB y
+registrar que cada `--fpga-lanes` coincide con el SOF programado. La prueba
+8×8 es una muestra inicial; aumenta la resolución solo tras confirmar que
+tiempo de ejecución y transferencia JTAG son manejables.
 
 La prueba física de JTAG y opcodes se ejecuta con Quartus STP:
 

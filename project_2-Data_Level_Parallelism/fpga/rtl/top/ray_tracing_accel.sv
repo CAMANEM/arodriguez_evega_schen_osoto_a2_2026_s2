@@ -1,5 +1,6 @@
 module ray_tracing_accel #(
-    parameter integer MAX_OBJECTS = 4
+    parameter integer MAX_OBJECTS = 4,
+    parameter integer RAY_LANES = 2
 ) (
     input  logic        clk_50mhz,
     input  logic        reset_n,
@@ -102,30 +103,59 @@ module ray_tracing_accel #(
         .cycle_count(cycle_count)
     );
 
-    batch_datapath_ray_intersection #(
-        .MAX_OBJECTS(MAX_OBJECTS)
-    ) batch_datapath (
-        .clk(clk_50mhz),
-        .reset_n(reset_n),
-        .start(control_exec_start),
-        .batch_size(jtag_batch_size),
-        .scene_count(jtag_scene_count),
-        .ray_ox(jtag_ray_ox_buffer),
-        .ray_oy(jtag_ray_oy_buffer),
-        .ray_dx(jtag_ray_dx_buffer),
-        .ray_dy(jtag_ray_dy_buffer),
-        .scene_cx(jtag_scene_cx_buffer),
-        .scene_cy(jtag_scene_cy_buffer),
-        .scene_r2(jtag_scene_r2_buffer),
-        .busy(),
-        .done(batch_done),
-        .hit(hit),
-        .discriminant(ray_discriminant),
-        .batch_hit(batch_hit_vector),
-        .batch_discriminant(batch_discriminant),
-        .batch_hit_circle(batch_hit_circle),
-        .batch_t_near(batch_t_near)
-    );
+    generate
+        if (RAY_LANES == 2) begin : dual_lane_datapath
+            batch_datapath_ray_intersection #(
+                .MAX_OBJECTS(MAX_OBJECTS)
+            ) batch_datapath (
+                .clk(clk_50mhz),
+                .reset_n(reset_n),
+                .start(control_exec_start),
+                .batch_size(jtag_batch_size),
+                .scene_count(jtag_scene_count),
+                .ray_ox(jtag_ray_ox_buffer),
+                .ray_oy(jtag_ray_oy_buffer),
+                .ray_dx(jtag_ray_dx_buffer),
+                .ray_dy(jtag_ray_dy_buffer),
+                .scene_cx(jtag_scene_cx_buffer),
+                .scene_cy(jtag_scene_cy_buffer),
+                .scene_r2(jtag_scene_r2_buffer),
+                .busy(),
+                .done(batch_done),
+                .hit(hit),
+                .discriminant(ray_discriminant),
+                .batch_hit(batch_hit_vector),
+                .batch_discriminant(batch_discriminant),
+                .batch_hit_circle(batch_hit_circle),
+                .batch_t_near(batch_t_near)
+            );
+        end else if (RAY_LANES == 4) begin : quad_lane_datapath
+            batch_datapath_ray_intersection_4lane #(
+                .MAX_OBJECTS(MAX_OBJECTS)
+            ) batch_datapath (
+                .clk(clk_50mhz),
+                .reset_n(reset_n),
+                .start(control_exec_start),
+                .batch_size(jtag_batch_size),
+                .scene_count(jtag_scene_count),
+                .ray_ox(jtag_ray_ox_buffer),
+                .ray_oy(jtag_ray_oy_buffer),
+                .ray_dx(jtag_ray_dx_buffer),
+                .ray_dy(jtag_ray_dy_buffer),
+                .scene_cx(jtag_scene_cx_buffer),
+                .scene_cy(jtag_scene_cy_buffer),
+                .scene_r2(jtag_scene_r2_buffer),
+                .busy(),
+                .done(batch_done),
+                .hit(hit),
+                .discriminant(ray_discriminant),
+                .batch_hit(batch_hit_vector),
+                .batch_discriminant(batch_discriminant),
+                .batch_hit_circle(batch_hit_circle),
+                .batch_t_near(batch_t_near)
+            );
+        end
+    endgenerate
 
     always_ff @(posedge clk_50mhz or negedge reset_n) begin
         if (!reset_n) begin

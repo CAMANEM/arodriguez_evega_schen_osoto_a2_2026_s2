@@ -32,24 +32,34 @@ std::int32_t to_q16_16(double value, const std::string& field) {
 
 } // namespace
 
-FpgaRenderer::FpgaRenderer(std::string quartus_stp, std::chrono::milliseconds timeout)
+FpgaRenderer::FpgaRenderer(
+    std::string quartus_stp,
+    std::chrono::milliseconds timeout,
+    std::size_t ray_lanes)
     : backend_(std::make_shared<JTagBackend>(std::move(quartus_stp))),
       timeout_(timeout),
+      ray_lanes_(ray_lanes),
       circles_(make_default_scene()) {
     if (timeout_.count() <= 0)
         throw FpgaRendererError(FpgaErrorCode::InvalidInput, "FPGA timeout must be positive");
+    if (ray_lanes_ != 2 && ray_lanes_ != 4)
+        throw FpgaRendererError(FpgaErrorCode::InvalidInput, "FPGA ray lanes must be 2 or 4");
 }
 
 FpgaRenderer::FpgaRenderer(
     std::shared_ptr<FpgaIsaBackend> backend,
-    std::chrono::milliseconds timeout)
+    std::chrono::milliseconds timeout,
+    std::size_t ray_lanes)
     : backend_(std::move(backend)),
       timeout_(timeout),
+      ray_lanes_(ray_lanes),
       circles_(make_default_scene()) {
     if (!backend_)
         throw FpgaRendererError(FpgaErrorCode::InvalidInput, "FPGA backend must not be null");
     if (timeout_.count() <= 0)
         throw FpgaRendererError(FpgaErrorCode::InvalidInput, "FPGA timeout must be positive");
+    if (ray_lanes_ != 2 && ray_lanes_ != 4)
+        throw FpgaRendererError(FpgaErrorCode::InvalidInput, "FPGA ray lanes must be 2 or 4");
 }
 
 std::vector<Vector3> FpgaRenderer::render_frame() {

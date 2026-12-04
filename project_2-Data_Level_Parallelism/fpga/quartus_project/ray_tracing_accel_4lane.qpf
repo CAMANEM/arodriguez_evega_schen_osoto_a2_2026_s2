@@ -1,0 +1,3 @@
+# Quartus Prime project revision for the four-lane experiment.
+QUARTUS_VERSION = "18.1"
+PROJECT_REVISION = "ray_tracing_accel_4lane"

@@ -132,6 +132,20 @@ void test_renderer(const std::string& executable) {
 }
 
 void test_mock_batches_and_faults() {
+    FpgaRenderer four_lane_metadata(std::make_shared<MockBackend>(),
+                                    std::chrono::seconds(30), 4);
+    require(four_lane_metadata.get_parallelism_units() == 4,
+            "four-lane renderer metadata did not preserve the requested lane count");
+
+    try {
+        FpgaRenderer invalid_lane_count(std::make_shared<MockBackend>(),
+                                        std::chrono::seconds(30), 3);
+        throw std::runtime_error("unsupported FPGA lane count was accepted");
+    } catch (const FpgaRendererError& error) {
+        require(error.code() == FpgaErrorCode::InvalidInput,
+                "unsupported FPGA lane count returned the wrong error");
+    }
+
     for (std::size_t count = 1; count <= 5; ++count) {
         constants::set_image_dimensions(1, static_cast<int>(count));
         auto backend = std::make_shared<MockBackend>();

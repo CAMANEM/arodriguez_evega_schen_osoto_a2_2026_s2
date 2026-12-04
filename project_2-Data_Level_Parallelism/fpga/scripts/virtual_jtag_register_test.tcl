@@ -464,6 +464,13 @@ foreach {address expected} $direct_batch_expected {
     }
 }
 puts "PASS: direct-register four-ray exact outputs"
+set direct_batch_cycles_lo [read_register 10]
+set direct_batch_cycles_hi [read_register 11]
+if {$direct_batch_cycles_lo == 0 && $direct_batch_cycles_hi == 0} {
+    error "Direct-register four-ray batch: expected a non-zero internal cycle count."
+}
+puts [format "PASS: direct-register four-ray internal cycles=0x%08X%08X" \
+    $direct_batch_cycles_hi $direct_batch_cycles_lo]
 
 # Invalid direct batch sizes must preserve the last valid size.
 write_register 7 4
