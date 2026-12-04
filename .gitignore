@@ -46,6 +46,10 @@ build-*/
 
 # Generated data and result directories
 data/
+/project_2-Data_Level_Parallelism/results/*
+!/project_2-Data_Level_Parallelism/results/cuda_sweep/
+!/project_2-Data_Level_Parallelism/results/cuda_sweep/**
+!/project_2-Data_Level_Parallelism/results/erase_on_commit.txt
 
 # CMake generated files
 CMakeFiles/
@@ -79,3 +83,14 @@ frames/
 *.ppm
 flock.gif
 flock.mp4
+
+# Local FPGA/CMake build artifacts
+project_2-Data_Level_Parallelism/build_debug/
+project_2-Data_Level_Parallelism/fpga/quartus_project/db/
+project_2-Data_Level_Parallelism/fpga/quartus_project/incremental_db/
+project_2-Data_Level_Parallelism/fpga/quartus_project/output_files/
+project_2-Data_Level_Parallelism/fpga/quartus_project/output_files_4lane/
+project_2-Data_Level_Parallelism/fpga/quartus_project/simulation/
+project_2-Data_Level_Parallelism/fpga/quartus_project/*.qws
+project_2-Data_Level_Parallelism/fpga/quartus_project/c5_pin_model_dump.txt
+project_2-Data_Level_Parallelism/fpga/quartus_project/*_nativelink_simulation.rpt
