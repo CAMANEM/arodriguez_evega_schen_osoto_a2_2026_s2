@@ -170,21 +170,47 @@ def validate_summary(directory, models):
         raise ValueError(f"missing comparison summary: {summary_path}")
     with summary_path.open(newline="", encoding="utf-8") as source:
         reader = csv.DictReader(source)
-        required = {"model", "mean_s", "stddev_s", "min_s", "max_s"}
+        required = {
+            "model", "mean_s", "stddev_s", "min_s", "max_s",
+            "speedup_vs_sequential", "efficiency_vs_sequential",
+            "parallelism_units", "parallelism_unit",
+        }
         if reader.fieldnames is None or not required.issubset(reader.fieldnames):
             raise ValueError(f"incomplete comparison summary: {summary_path}")
         rows = list(reader)
     if len(rows) != len(models) or {row["model"] for row in rows} != set(models):
         raise ValueError(f"model set differs from raw CSVs: {summary_path}")
     for row in rows:
+        model = row["model"]
         for column in ("mean_s", "stddev_s", "min_s", "max_s"):
             value = parse_finite(
                 row, column, summary_path, nonnegative=(column == "stddev_s"),
                 positive=(column != "stddev_s"),
             )
-            measured = models[row["model"]][column]
+            measured = models[model][column]
             if not math.isclose(value, measured, rel_tol=1e-8, abs_tol=1e-12):
                 raise ValueError(f"{column} differs from raw samples in {summary_path}")
+        units = parse_integer(row, "parallelism_units", summary_path, minimum=1)
+        unit = row["parallelism_unit"].strip()
+        if not unit:
+            raise ValueError(f"parallelism_unit is empty in {summary_path}")
+        baseline_mean = models["sequential"]["mean_s"]
+        expected_speedup = baseline_mean / models[model]["mean_s"]
+        speedup = parse_finite(row, "speedup_vs_sequential", summary_path,
+                                positive=True)
+        efficiency = parse_finite(row, "efficiency_vs_sequential", summary_path,
+                                  positive=True)
+        if not math.isclose(speedup, expected_speedup, rel_tol=1e-8, abs_tol=1e-12):
+            raise ValueError(f"speedup differs from raw samples in {summary_path}")
+        expected_efficiency = expected_speedup / units
+        if not math.isclose(efficiency, expected_efficiency,
+                            rel_tol=1e-8, abs_tol=1e-12):
+            raise ValueError(f"efficiency differs from speedup and units in {summary_path}")
+        models[model].update({
+            "parallelism_units": units,
+            "parallelism_unit": unit,
+            "efficiency_vs_sequential": efficiency,
+        })
 
 
 def compute_sweep(results_dir, resolutions, warmups, repetitions,
@@ -212,8 +238,10 @@ def compute_sweep(results_dir, resolutions, warmups, repetitions,
             metadata = _read_model_metadata(model_path)
             for key in ("hardware", "model_config", "compiler", "compiler_version",
                         "build_type", "build_flags", "cuda_arch",
+                        "parallelism_units", "parallelism_unit",
                         "fpga_lanes", "fpga_sof_id", "fpga_device",
-                        "fpga_clock_mhz"):
+                        "fpga_clock_mhz", "fpga_sof_verified_by_operator",
+                        "fpga_sof_verification_status"):
                 value = metadata.get(key)
                 previous = hardware_by_model.setdefault((model, key), value)
                 if value != previous:
@@ -226,6 +254,12 @@ def compute_sweep(results_dir, resolutions, warmups, repetitions,
                     "fpga_sof_id": fpga_config["sof_id"] or "",
                     "fpga_device": fpga_config["device"],
                     "fpga_clock_mhz": fpga_config["clock_mhz"],
+                    "fpga_sof_verified_by_operator": str(
+                        fpga_config["sof_verified_by_operator"]
+                    ).lower(),
+                    "fpga_sof_verification_status": fpga_config[
+                        "sof_verification_status"
+                    ],
                 }
                 for key, expected_value in expected_config.items():
                     if metadata.get(key) != str(expected_value):
@@ -300,10 +334,14 @@ def write_summaries(results_dir, data, warmups, repetitions):
     summary_fields = [
         "width", "height", "rays", "model", "warmups", "repetitions",
         "mean_s", "stddev_s", "min_s", "max_s", "speedup_vs_sequential",
-        "speedup_stddev", "throughput_rays_s", "throughput_stddev_rays_s",
+        "speedup_stddev", "parallelism_units", "parallelism_unit",
+        "efficiency_vs_sequential", "throughput_rays_s",
+        "throughput_stddev_rays_s",
         "fpga_jtag_latency_mean_ms", "fpga_jtag_latency_stddev_ms",
         "fpga_hardware_cycles_mean", "fpga_hardware_cycles_stddev",
         "fpga_lanes", "fpga_sof_id", "fpga_device", "fpga_clock_mhz",
+        "fpga_sof_verified_by_operator",
+        "fpga_sof_verification_status",
     ]
     with summary_path.open("w", newline="", encoding="utf-8") as output:
         writer = csv.DictWriter(output, fieldnames=summary_fields)
@@ -351,6 +389,11 @@ def write_summaries(results_dir, data, warmups, repetitions):
                     "min_s": result["min_s"], "max_s": result["max_s"],
                     "speedup_vs_sequential": speedup,
                     "speedup_stddev": speedup_stddev,
+                    "parallelism_units": result.get("parallelism_units", ""),
+                    "parallelism_unit": result.get("parallelism_unit", ""),
+                    "efficiency_vs_sequential": result.get(
+                        "efficiency_vs_sequential", ""
+                    ),
                     "throughput_rays_s": throughput,
                     "throughput_stddev_rays_s": throughput_stddev,
                     "fpga_jtag_latency_mean_ms": jtag_mean,
@@ -361,6 +404,12 @@ def write_summaries(results_dir, data, warmups, repetitions):
                     "fpga_sof_id": result.get("fpga_sof_id", ""),
                     "fpga_device": result.get("fpga_device", ""),
                     "fpga_clock_mhz": result.get("fpga_clock_mhz", ""),
+                    "fpga_sof_verified_by_operator": result.get(
+                        "fpga_sof_verified_by_operator", ""
+                    ),
+                    "fpga_sof_verification_status": result.get(
+                        "fpga_sof_verification_status", ""
+                    ),
                 })
 
     with (results_dir / "ray_counts.csv").open(
@@ -609,12 +658,26 @@ def resolve_fpga_config(args, include_fpga):
     fpga_enabled = args.model == "fpga" or include_fpga
     lanes = args.fpga_lanes
     sof_id = args.fpga_sof_id
+    confirm_sof = args.confirm_fpga_sof
+    assume_sof = args.assume_fpga_sof
     if not fpga_enabled:
-        if lanes is not None or sof_id is not None:
+        if lanes is not None or sof_id is not None or confirm_sof or assume_sof:
             raise ValueError("FPGA configuration options require FPGA in the sweep")
         return None
     if lanes not in (2, 4):
         raise ValueError("FPGA sweeps require --fpga-lanes 2 or 4")
+    if confirm_sof == assume_sof:
+        raise ValueError(
+            "choose exactly one: --confirm-fpga-sof or --assume-fpga-sof"
+        )
+    if confirm_sof and (sof_id is None or not sof_id.strip()):
+        raise ValueError(
+            "verified FPGA sweeps require --fpga-sof-id with the SOF identifier"
+        )
+    if sof_id is not None:
+        sof_id = sof_id.strip()
+        if not sof_id:
+            raise ValueError("--fpga-sof-id must not be empty")
 
     qsf_path = PROJECT_DIR / "fpga" / "quartus_project" / "ray_tracing_accel.qsf"
     configured_device = None
@@ -633,15 +696,13 @@ def resolve_fpga_config(args, include_fpga):
             raise ValueError
     except ValueError as error:
         raise ValueError("DLP_FPGA_DEVICE and DLP_FPGA_CLOCK_MHZ must be valid") from error
-    if sof_id is not None:
-        sof_id = sof_id.strip()
-        if not sof_id:
-            raise ValueError("--fpga-sof-id must not be empty")
     return {
         "lanes": lanes,
         "sof_id": sof_id,
         "device": device,
         "clock_mhz": clock_mhz,
+        "sof_verified_by_operator": confirm_sof,
+        "sof_verification_status": "verified" if confirm_sof else "assumed",
     }
 
 
@@ -662,6 +723,10 @@ def record_fpga_config(directory, model, config):
         "fpga_sof_id": config["sof_id"] or "",
         "fpga_device": config["device"],
         "fpga_clock_mhz": config["clock_mhz"],
+        "fpga_sof_verified_by_operator": str(
+            config["sof_verified_by_operator"]
+        ).lower(),
+        "fpga_sof_verification_status": config["sof_verification_status"],
     }
     with benchmark_path.open(newline="", encoding="utf-8") as source:
         reader = csv.DictReader(source)
@@ -815,11 +880,29 @@ def run_sweep(args):
     data = compute_sweep(
         results_dir, resolutions, args.warmups, args.runs, fpga_config
     )
+    validate_campaign_models(data, args.model, include_fpga)
     write_summaries(results_dir, data, args.warmups, args.runs)
     write_plots(results_dir, data)
     print(f"Sweep summary: {results_dir / 'sweep_summary.csv'}")
     print(f"Plots: {results_dir}/*.svg")
     return results_dir
+
+
+def validate_campaign_models(data, model, include_fpga):
+    """Reject an all-model campaign if any requested implementation is absent."""
+    if model != "all":
+        return
+    required = {"sequential", "simd", "cuda"}
+    if include_fpga:
+        required.add("fpga")
+    for resolution in data:
+        missing = required - set(resolution["models"])
+        if missing:
+            width, height = resolution["width"], resolution["height"]
+            raise ValueError(
+                f"incomplete all-model campaign at {width}x{height}; "
+                f"missing: {', '.join(sorted(missing))}"
+            )
 
 
 def main(argv=None):
@@ -843,6 +926,14 @@ def main(argv=None):
     parser.add_argument(
         "--fpga-sof-id", default=os.environ.get("DLP_SWEEP_FPGA_SOF_ID"),
         help="operator-reported SOF revision, filename, or checksum",
+    )
+    parser.add_argument(
+        "--confirm-fpga-sof", action="store_true",
+        help="confirm the programmed SOF and lane count were checked on the board",
+    )
+    parser.add_argument(
+        "--assume-fpga-sof", action="store_true",
+        help="run provisionally with declared lanes; metadata remains unverified",
     )
     args = parser.parse_args(argv)
     try:
