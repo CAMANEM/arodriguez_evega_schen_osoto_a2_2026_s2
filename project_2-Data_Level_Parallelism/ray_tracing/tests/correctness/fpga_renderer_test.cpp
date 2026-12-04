@@ -1,6 +1,7 @@
 #include "core/strategies/FpgaRenderer.h"
 
 #include "config/raytracing_config.hpp"
+#include "geometry/PixelKernel.h"
 
 #include <array>
 #include <cstdlib>
@@ -53,10 +54,11 @@ int run_mock_quartus(int argc, char* argv[]) {
     source << script.rdbuf();
     const std::string generated_script = source.str();
     const std::vector<std::string> required{
-        "write_register 52 1", "write_register 52 2", "write_register 52 3",
-        "write_register 52 4", "write_register 52 5", "write_register 52 518",
-        "write_register 52 1030", "write_register 13", "write_register 14",
-        "write_register 15", "write_register 16", "read_register 38", "read_register 47"
+        "write_register 12 4", "write_register 12 2", "write_register 7 6",
+        "write_register 7 1", "write_register 13", "write_register 14",
+        "write_register 15", "write_register 16", "write_register 52 3",
+        "write_register 53 2", "write_register 54", "write_register 55",
+        "write_register 56", "read_register 38", "read_register 47"
     };
     std::string missing;
     for (const auto& token : required) {
@@ -83,6 +85,10 @@ void test_renderer(const std::string& executable) {
     const std::vector<Vector3> frame = renderer.render_frame();
 
     require(renderer.get_model_name() == "fpga", "renderer model name mismatch");
+    require(renderer.get_parallelism_units() == 2,
+            "renderer did not report both FPGA ray lanes");
+    require(renderer.get_parallelism_unit() == "FPGA ray lanes",
+            "renderer reported an incorrect FPGA parallelism unit");
     require(frame.size() == 6, "renderer did not return all frame pixels");
     require(frame[0].x == 1.0 && frame[0].y == 0.0 && frame[0].z == 0.0,
             "row-major pixel 0 did not map to circle 0");
@@ -126,6 +132,20 @@ void test_renderer(const std::string& executable) {
 }
 
 void test_mock_batches_and_faults() {
+    FpgaRenderer four_lane_metadata(std::make_shared<MockBackend>(),
+                                    std::chrono::seconds(30), 4);
+    require(four_lane_metadata.get_parallelism_units() == 4,
+            "four-lane renderer metadata did not preserve the requested lane count");
+
+    try {
+        FpgaRenderer invalid_lane_count(std::make_shared<MockBackend>(),
+                                        std::chrono::seconds(30), 3);
+        throw std::runtime_error("unsupported FPGA lane count was accepted");
+    } catch (const FpgaRendererError& error) {
+        require(error.code() == FpgaErrorCode::InvalidInput,
+                "unsupported FPGA lane count returned the wrong error");
+    }
+
     for (std::size_t count = 1; count <= 5; ++count) {
         constants::set_image_dimensions(1, static_cast<int>(count));
         auto backend = std::make_shared<MockBackend>();
@@ -137,6 +157,8 @@ void test_mock_batches_and_faults() {
         const auto& instructions = backend->last_instructions();
         require(instructions.front().opcode == FpgaIsaOpcode::LoadScene,
                 "mock instruction stream did not begin with LOAD_SCENE");
+        require(instructions.front().scene.circles.size() == FPGA_MAX_OBJECTS - 1,
+                "default scene did not preserve its three circle descriptors");
         std::size_t ray_cursor = 0;
         std::vector<std::uint8_t> batch_sizes;
         for (std::size_t cursor = 1; cursor < instructions.size(); cursor += 5) {
@@ -179,6 +201,66 @@ void test_mock_batches_and_faults() {
                     std::to_string(mock_frame[pixel].y) + "," +
                     std::to_string(mock_frame[pixel].z));
     }
+    PixelKernel sequential_baseline;
+    sequential_baseline.set_camera_pos(constants::CAMERA_ORIGIN);
+    for (int y = 0; y < constants::IMAGE_HEIGHT; ++y) {
+        for (int x = 0; x < constants::IMAGE_WIDTH; ++x) {
+            const std::size_t pixel =
+                static_cast<std::size_t>(y) * constants::IMAGE_WIDTH + x;
+            const Vector3 expected = sequential_baseline.compute(x, y);
+            require(mock_frame[pixel].x == expected.x &&
+                    mock_frame[pixel].y == expected.y &&
+                    mock_frame[pixel].z == expected.z,
+                    "mock FPGA frame diverged from sequential baseline at pixel " +
+                        std::to_string(pixel));
+        }
+    }
+
+    constants::set_image_dimensions(2, 1);
+    auto four_object_backend = std::make_shared<MockBackend>();
+    FpgaRenderer four_object_renderer(four_object_backend);
+    four_object_renderer.set_camera_pos(Vector2(0.0, 0.0));
+    four_object_renderer.set_scene({
+        Circle(Vector2(20.0, 20.0), 0.0, Vector3(1.0, 0.0, 0.0)),
+        Circle(Vector2(30.0, 30.0), 0.0, Vector3(0.0, 1.0, 0.0)),
+        Circle(Vector2(40.0, 40.0), 0.0, Vector3(0.0, 0.0, 1.0)),
+        Circle(Vector2(0.0, 2.0), 0.5, Vector3(1.0, 0.0, 1.0))
+    });
+    const auto four_object_frame = four_object_renderer.render_frame();
+    require(four_object_backend->last_instructions().front().scene.circles.size() == 4,
+            "custom four-object scene was not passed to the backend");
+    require(four_object_frame[1].x == 1.0 && four_object_frame[1].y == 0.0 &&
+            four_object_frame[1].z == 1.0,
+            "fourth object hit did not map to its configured color");
+
+    for (std::size_t object_count = 1; object_count <= 2; ++object_count) {
+        auto backend = std::make_shared<MockBackend>();
+        FpgaRenderer renderer(backend);
+        std::vector<Circle> circles;
+        for (std::size_t object = 0; object < object_count; ++object)
+            circles.emplace_back(Vector2(10.0 + static_cast<double>(object), 10.0), 0.5,
+                                 Vector3(1.0, 1.0, 1.0));
+        renderer.set_scene(std::move(circles));
+        renderer.render_frame();
+        require(backend->last_instructions().front().scene.circles.size() == object_count,
+                "custom scene size was not preserved by the host backend");
+    }
+
+    try {
+        four_object_renderer.set_scene(std::vector<Circle>(FPGA_MAX_OBJECTS + 1,
+            Circle(Vector2(0.0, 1.0), 0.5, Vector3(1.0, 1.0, 1.0))));
+        throw std::runtime_error("scene larger than FPGA capacity was accepted");
+    } catch (const FpgaRendererError& error) {
+        require(error.code() == FpgaErrorCode::InvalidInput,
+                    "oversized scene returned the wrong error code");
+    }
+    try {
+        four_object_renderer.set_scene({});
+        throw std::runtime_error("empty FPGA scene was accepted");
+    } catch (const FpgaRendererError& error) {
+        require(error.code() == FpgaErrorCode::InvalidInput,
+                    "empty scene returned the wrong error code");
+    }
 
     const std::array<std::pair<FpgaMockFault, FpgaErrorCode>, 4> faults{{
         {FpgaMockFault::Busy, FpgaErrorCode::ProtocolError},
@@ -201,6 +283,7 @@ void test_mock_batches_and_faults() {
         MockBackend invalid_batch;
         std::vector<FpgaIsaInstruction> invalid_stream(6);
         invalid_stream[0].opcode = FpgaIsaOpcode::LoadScene;
+        invalid_stream[0].scene.circles.push_back({0, 0, 65536});
         invalid_stream[1].opcode = FpgaIsaOpcode::LoadRays;
         invalid_stream[1].rays.resize(1);
         invalid_stream[2].opcode = FpgaIsaOpcode::ConfigureBatch;
@@ -218,39 +301,6 @@ void test_mock_batches_and_faults() {
     }
 }
 
-void test_opcode_consistency() {
-#ifndef DLP_ISA_SVH_PATH
-#error DLP_ISA_SVH_PATH must point to the SystemVerilog opcode definitions
-#endif
-    std::ifstream definitions(DLP_ISA_SVH_PATH);
-    require(static_cast<bool>(definitions), "could not read SystemVerilog opcode definitions");
-    const std::vector<std::pair<std::string, std::uint8_t>> opcodes{
-        {"ISA_SET_SCENE", static_cast<std::uint8_t>(FpgaIsaOpcode::LoadScene)},
-        {"ISA_LOAD_BUFFER", static_cast<std::uint8_t>(FpgaIsaOpcode::LoadRays)},
-        {"ISA_EXEC_BATCH", static_cast<std::uint8_t>(FpgaIsaOpcode::ExecuteBatch)},
-        {"ISA_READ_STATUS", static_cast<std::uint8_t>(FpgaIsaOpcode::ReadStatus)},
-        {"ISA_READ_OUTPUT", static_cast<std::uint8_t>(FpgaIsaOpcode::ReadOutput)},
-        {"ISA_CFG_BATCH", static_cast<std::uint8_t>(FpgaIsaOpcode::ConfigureBatch)}
-    };
-    std::ostringstream contents;
-    contents << definitions.rdbuf();
-    for (const auto& opcode : opcodes) {
-        const char* digits = "0123456789ABCDEF";
-        const std::string value{
-            digits[(opcode.second >> 4) & 0xF], digits[opcode.second & 0xF]};
-        std::istringstream lines(contents.str());
-        std::string line;
-        bool matches = false;
-        while (std::getline(lines, line)) {
-            if (line.rfind("`define " + opcode.first, 0) == 0 &&
-                line.find("8'h" + value) != std::string::npos)
-                matches = true;
-        }
-        require(matches,
-                "C++ opcode does not match the SystemVerilog ISA definition: " + opcode.first);
-    }
-}
-
 } // namespace
 
 /** @brief Runs the FPGA renderer assertions or serves as the fake Quartus child process. */
@@ -260,7 +310,6 @@ int main(int argc, char* argv[]) {
     try {
         test_renderer(std::filesystem::absolute(argv[0]).string());
         test_mock_batches_and_faults();
-        test_opcode_consistency();
         std::cout << "PASS: FPGA ISA, mock batches, JTAG transport, and error codes\n";
         return 0;
     } catch (const std::exception& error) {

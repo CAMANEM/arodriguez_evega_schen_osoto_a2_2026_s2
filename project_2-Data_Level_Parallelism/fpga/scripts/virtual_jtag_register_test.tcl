@@ -295,20 +295,102 @@ puts "PASS: batch size 5 rejected"
 write_register 7 4
 
 # An out-of-range register read must report a protocol error.
-read_register 53
+read_register 57
 set status [read_register 7]
 if {($status & 8) == 0} {
     error "out-of-range register read was not rejected with protocol_error."
 }
 puts "PASS: out-of-range register read rejected"
 
-# ISA register 52: configure and execute a deterministic four-ray batch.
+# Load and read back a four-object scene using the indexed descriptor port.
+write_register 7 4
+write_register 52 4
+if {[read_register 52] != 4} {
+    error "Scene count register did not accept four objects."
+}
+set four_object_scene {
+    53 0 54 1310720 55 1310720 56 0
+    53 1 54 1966080 55 1966080 56 0
+    53 2 54 2621440 55 2621440 56 0
+    53 3 54 0 55 131072 56 16384
+}
+foreach {address value} $four_object_scene {
+    write_register $address $value
+}
+write_register 53 3
+if {[read_register 54] != 0 || [read_register 55] != 131072 ||
+    [read_register 56] != 16384} {
+    error "Indexed fourth-object descriptor readback failed."
+}
+puts "PASS: indexed four-object scene load/readback"
+
+# Invalid object counts and indices must preserve the previous scene.
+write_register 7 4
+write_register 52 5
+set status [read_register 7]
+if {($status & 8) == 0 || [read_register 52] != 4} {
+    error "Scene count 5 was not rejected atomically."
+}
+write_register 7 4
+write_register 53 4
+set status [read_register 7]
+if {($status & 8) == 0 || [read_register 53] != 3} {
+    error "Scene index 4 was not rejected atomically."
+}
+puts "PASS: invalid scene count and index rejected"
+
+# Verify that the fourth descriptor can win an actual intersection.
+write_register 7 4
+write_register 53 0
+write_register 54 1310720
+write_register 55 1310720
+write_register 56 0
+write_register 53 1
+write_register 54 1966080
+write_register 55 1966080
+write_register 56 0
+write_register 53 2
+write_register 54 2621440
+write_register 55 2621440
+write_register 56 0
+write_register 53 3
+write_register 54 0
+write_register 55 131072
+write_register 56 16384
+write_register 13 0
+write_register 17 0
+write_register 21 0
+write_register 25 65536
+write_register 12 1
+write_register 7 6
+write_register 7 1
+set fourth_object_completed 0
+for {set attempt 0} {$attempt < 100} {incr attempt} {
+    set status [read_register 7]
+    if {$status & 8} {
+        error "Fourth-object direct batch reported protocol_error."
+    }
+    if {(($status & 2) != 0) && (($status & 1) == 0)} {
+        set fourth_object_completed 1
+        break
+    }
+    after 1
+}
+if {!$fourth_object_completed ||
+    ([read_register 38] & 1) != 1 ||
+    ([read_register 47] & 0xF) != 3 ||
+    [read_register 48] != 98304} {
+    error "Fourth-object hit did not return index 3 and t_near=98304."
+}
+puts "PASS: fourth object selected as winner (index 3)"
+
+# Configure and execute a deterministic four-ray batch through the register map.
 write_register 7 6
 write_register 4 0
 write_register 5 0
 write_register 6 65536
 
-set isa_batch_inputs {
+set direct_batch_inputs {
     13 -131072
     14 131072
     15 -131072
@@ -326,42 +408,39 @@ set isa_batch_inputs {
     27 0
     28 0
 }
-foreach {address value} $isa_batch_inputs {
+foreach {address value} $direct_batch_inputs {
     write_register $address $value
 }
 
-write_register 52 0x406
-if {[read_register 12] != 4 || [read_register 52] != 6} {
-    error "CFG_BATCH via register 52 did not set batch_size=4 and opcode=0x06."
+write_register 12 4
+if {[read_register 12] != 4} {
+    error "Direct batch-size register did not accept batch_size=4."
 }
-puts "PASS: ISA CFG_BATCH configured four rays"
+puts "PASS: direct batch-size register configured four rays"
 
 write_register 7 6
-write_register 52 3
-if {[read_register 52] != 3} {
-    error "EXEC_BATCH via register 52 did not record opcode=0x03."
-}
+write_register 7 1
 
-set isa_batch_completed 0
+set direct_batch_completed 0
 for {set attempt 0} {$attempt < 100} {incr attempt} {
     set status [read_register 7]
     if {$status & 8} {
-        error [format "ISA batch: FPGA reported protocol error (status 0x%08X)." $status]
+        error [format "Direct-register batch: FPGA reported protocol error (status 0x%08X)." $status]
     }
     if {(($status & 2) != 0) && (($status & 1) == 0)} {
-        set isa_batch_completed 1
+        set direct_batch_completed 1
         break
     }
     after 1
 }
-if {!$isa_batch_completed} {
-    error "ISA batch: timed out."
+if {!$direct_batch_completed} {
+    error "Direct-register batch: timed out."
 }
 if {$status != 6} {
-    error [format "ISA batch: expected status 0x00000006, got 0x%08X." $status]
+    error [format "Direct-register batch: expected status 0x00000006, got 0x%08X." $status]
 }
 
-set isa_batch_expected {
+set direct_batch_expected {
     38 9
     39 0
     40 0
@@ -377,31 +456,38 @@ set isa_batch_expected {
     50 0
     51 131072
 }
-foreach {address expected} $isa_batch_expected {
+foreach {address expected} $direct_batch_expected {
     set actual [read_register $address]
     if {$actual != $expected} {
-        error [format "ISA batch register %d mismatch: expected 0x%08X, got 0x%08X." \
+        error [format "Direct-register batch register %d mismatch: expected 0x%08X, got 0x%08X." \
             $address $expected $actual]
     }
 }
-puts "PASS: ISA EXEC_BATCH four-ray exact outputs"
+puts "PASS: direct-register four-ray exact outputs"
+set direct_batch_cycles_lo [read_register 10]
+set direct_batch_cycles_hi [read_register 11]
+if {$direct_batch_cycles_lo == 0 && $direct_batch_cycles_hi == 0} {
+    error "Direct-register four-ray batch: expected a non-zero internal cycle count."
+}
+puts [format "PASS: direct-register four-ray internal cycles=0x%08X%08X" \
+    $direct_batch_cycles_hi $direct_batch_cycles_lo]
 
-# Invalid CFG_BATCH sizes must preserve the last valid size.
+# Invalid direct batch sizes must preserve the last valid size.
 write_register 7 4
-write_register 52 0x006
+write_register 12 0
 set status [read_register 7]
 if {($status & 8) == 0 || [read_register 12] != 4} {
-    error "CFG_BATCH size 0 was not rejected while preserving batch_size=4."
+    error "Batch size 0 was not rejected while preserving batch_size=4."
 }
-puts "PASS: ISA CFG_BATCH size 0 rejected"
+puts "PASS: direct batch size 0 rejected"
 
 write_register 7 4
-write_register 52 0x506
+write_register 12 5
 set status [read_register 7]
 if {($status & 8) == 0 || [read_register 12] != 4} {
-    error "CFG_BATCH size 5 was not rejected while preserving batch_size=4."
+    error "Batch size 5 was not rejected while preserving batch_size=4."
 }
-puts "PASS: ISA CFG_BATCH size 5 rejected"
+puts "PASS: direct batch size 5 rejected"
 
 device_unlock
 close_device

@@ -221,6 +221,10 @@ void validate_instructions(const std::vector<FpgaIsaInstruction>& instructions) 
     std::size_t cursor = 0;
     if (instructions.empty() || instructions[cursor++].opcode != FpgaIsaOpcode::LoadScene)
         throw FpgaRendererError(FpgaErrorCode::InvalidInput, "ISA stream must begin with LOAD_SCENE");
+    const auto scene_size = instructions.front().scene.circles.size();
+    if (scene_size == 0 || scene_size > FPGA_MAX_OBJECTS)
+        throw FpgaRendererError(
+            FpgaErrorCode::InvalidInput, "scene must contain between 1 and 4 circles");
 
     std::size_t batch_count = 0;
     while (cursor < instructions.size()) {
@@ -326,10 +330,11 @@ std::uint32_t mock_output_word(const FpgaIsaScene& scene, const std::vector<Fpga
         const double a = dx * dx + dy * dy;
         double best_t = std::numeric_limits<double>::infinity();
         std::uint32_t winner = 0xF;
-        for (std::size_t circle = 0; circle < 3; ++circle) {
-            const double ocx = ox - static_cast<double>(scene.center_x[circle]) / q_scale;
-            const double ocy = oy - static_cast<double>(scene.center_y[circle]) / q_scale;
-            const double r2 = static_cast<double>(scene.radius_squared[circle]) / q_scale;
+        for (std::size_t circle = 0; circle < scene.circles.size(); ++circle) {
+            const auto& object = scene.circles[circle];
+            const double ocx = ox - static_cast<double>(object.center_x) / q_scale;
+            const double ocy = oy - static_cast<double>(object.center_y) / q_scale;
+            const double r2 = static_cast<double>(object.radius_squared) / q_scale;
             const double b = 2.0 * (dx * ocx + dy * ocy);
             const double c = ocx * ocx + ocy * ocy - r2;
             const double discriminant = b * b - 4.0 * a * c;
@@ -344,11 +349,6 @@ std::uint32_t mock_output_word(const FpgaIsaScene& scene, const std::vector<Fpga
         output |= winner << (lane * 4);
     }
     return output;
-}
-
-bool same_scene(const FpgaIsaScene& lhs, const FpgaIsaScene& rhs) {
-    return lhs.center_x == rhs.center_x && lhs.center_y == rhs.center_y &&
-        lhs.radius_squared == rhs.radius_squared;
 }
 
 } // namespace
@@ -411,24 +411,20 @@ FpgaIsaExecutionResult JTagBackend::execute(
     for (const auto& instruction : instructions) {
         switch (instruction.opcode) {
             case FpgaIsaOpcode::LoadScene: {
-                script << "  ensure_idle LOAD_SCENE\n"
-                       << "  write_register 52 1\n";
-                if (!scene_loaded_ || !same_scene(instruction.scene, loaded_scene_)) {
-                    for (std::size_t i = 0; i < 3; ++i) {
-                        script << "  write_register " << (29 + i) << ' '
-                               << instruction.scene.center_x[i] << "\n"
-                               << "  write_register " << (32 + i) << ' '
-                               << instruction.scene.center_y[i] << "\n"
-                               << "  write_register " << (35 + i) << ' '
-                               << instruction.scene.radius_squared[i] << "\n";
-                    }
+                script << "  ensure_idle LOAD_SCENE\n";
+                script << "  write_register 52 " << instruction.scene.circles.size() << "\n";
+                for (std::size_t i = 0; i < instruction.scene.circles.size(); ++i) {
+                    const auto& circle = instruction.scene.circles[i];
+                    script << "  write_register 53 " << i << "\n"
+                           << "  write_register 54 " << circle.center_x << "\n"
+                           << "  write_register 55 " << circle.center_y << "\n"
+                           << "  write_register 56 " << circle.radius_squared << "\n";
                 }
                 script << "  fail_if_protocol [read_register 7] LOAD_SCENE\n";
                 break;
             }
             case FpgaIsaOpcode::LoadRays:
-                script << "  ensure_idle LOAD_RAYS\n"
-                       << "  write_register 52 2\n";
+                script << "  ensure_idle LOAD_RAYS\n";
                 for (std::size_t lane = 0; lane < instruction.rays.size(); ++lane) {
                     const auto& ray = instruction.rays[lane];
                     script << "  write_register " << (13 + lane) << ' ' << ray.origin_x << "\n"
@@ -440,7 +436,7 @@ FpgaIsaExecutionResult JTagBackend::execute(
                 break;
             case FpgaIsaOpcode::ConfigureBatch:
                 script << "  ensure_idle CFG_BATCH\n"
-                       << "  write_register 52 " << ((instruction.argument << 8) | 6U) << "\n"
+                       << "  write_register 12 " << static_cast<unsigned>(instruction.argument) << "\n"
                        << "  set configured_batch [read_register 12]\n"
                        << "  fail_if_protocol [read_register 7] CFG_BATCH\n"
                        << "  if {$configured_batch != " << static_cast<unsigned>(instruction.argument)
@@ -449,7 +445,7 @@ FpgaIsaExecutionResult JTagBackend::execute(
             case FpgaIsaOpcode::ExecuteBatch:
                 script << "  ensure_idle EXEC_BATCH\n"
                        << "  write_register 7 6\n"
-                       << "  write_register 52 3\n"
+                       << "  write_register 7 1\n"
                        << "  set completed 0\n"
                        << "  for {set attempt 0} {$attempt < " << timeout_polls << "} {incr attempt} {\n"
                        << "    set status [read_register 7]\n"
@@ -460,16 +456,14 @@ FpgaIsaExecutionResult JTagBackend::execute(
                        << "  if {!$completed} { set ::fpga_error_code ACCELERATOR_TIMEOUT; error \"FPGA batch timed out.\" }\n";
                 break;
             case FpgaIsaOpcode::ReadStatus:
-                script << "  write_register 52 4\n"
-                       << "  set status [read_register 7]\n"
+                script << "  set status [read_register 7]\n"
                        << "  fail_if_protocol $status READ_STATUS\n"
                        << "  set cycles_lo [read_register 10]\n"
                        << "  set cycles_hi [read_register 11]\n"
                        << "  puts [format \"FPGA_STATUS %d %08X %08X %08X\" $batch_index $status $cycles_hi $cycles_lo]\n";
                 break;
             case FpgaIsaOpcode::ReadOutput:
-                script << "  write_register 52 5\n"
-                       << "  set output_mask [read_register 38]\n"
+                script << "  set output_mask [read_register 38]\n"
                        << "  set output_word [read_register 47]\n"
                        << "  puts [format \"FPGA_RESULT %d %08X %08X\" $batch_index $output_mask $output_word]\n"
                        << "  incr batch_index\n";
@@ -495,8 +489,6 @@ FpgaIsaExecutionResult JTagBackend::execute(
     auto result = parse_jtag_results(output, batch_count);
     result.transport_latency_ms = std::chrono::duration<double, std::milli>(
         std::chrono::steady_clock::now() - started).count();
-    scene_loaded_ = true;
-    loaded_scene_ = instructions.front().scene;
     return result;
 }
 

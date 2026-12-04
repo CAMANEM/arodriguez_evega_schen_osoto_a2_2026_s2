@@ -4,6 +4,7 @@
  *
  * Uso:
  *   rt_benchmark [--width W] [--height H] [--runs N] [--warmup N]
+ *                [--fpga-lanes 2|4]
  *                [--output results/benchmark.csv] [--image results/frame.ppm]
  *
  * Variable paralelizable: N rayos = width × height.
@@ -23,6 +24,7 @@
 #include "utils/Timer.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <ctime>
 #include <cstdlib>
@@ -137,7 +139,8 @@ static BenchmarkMetadata make_metadata(const IRenderer& renderer) {
 #endif
     if (dynamic_cast<const FpgaRenderer*>(&renderer) != nullptr) {
         metadata.hardware = "Terasic DE1-SoC; Cyclone V 5CSEMA5F31C6; 50 MHz";
-        metadata.model_config = "Q16.16; batch_capacity=4; one ray lane";
+        metadata.model_config = "Q16.16; batch_capacity=4; " +
+            std::to_string(metadata.parallelism_units) + " ray lanes";
     } else if (renderer.get_model_name() == "simd") {
         metadata.hardware = host_cpu_name();
         metadata.model_config = "double; AVX2; 4 lanes";
@@ -324,37 +327,38 @@ static void write_comparison_summary_csv(
     std::ofstream f(path);
     if (!f) throw std::runtime_error("could not open summary CSV: " + path);
     f << std::setprecision(12);
-            f << "model,role,rays,width,height,repetitions,warmups,mean_s,stddev_s,min_s,max_s,"
-                "speedup_vs_sequential,"
-                "efficiency_vs_sequential,improvement_percent_vs_sequential";
-            write_metadata_header(f);
-            f << '\n';
+    f << "model,role,rays,width,height,repetitions,warmups,mean_s,stddev_s,min_s,max_s,"
+          "speedup_vs_sequential,"
+          "efficiency_vs_sequential,improvement_percent_vs_sequential";
+    write_metadata_header(f);
+    f << '\n';
 
     for (const auto& summary : summaries) {
-           const bool is_baseline = summary.model == "sequential";
-           const dlp::RunStats& stats = summary.stats;
-           const double speedup = is_baseline ? 1.0 : baseline->stats.mean_s / stats.mean_s;
+        const bool is_baseline = summary.model == "sequential";
+        const dlp::RunStats& stats = summary.stats;
+        const double speedup = is_baseline ? 1.0 : baseline->stats.mean_s / stats.mean_s;
         const double efficiency = speedup / summary.metadata.parallelism_units;
         const double improvement_percent = (speedup - 1.0) * 100.0;
-           f << summary.model << ',' << (is_baseline ? "baseline" : "experiment") << ','
-            << rays << ',' << width << ',' << height << ',' << stats.runs << ',' << warmups << ','
+        f << summary.model << ',' << (is_baseline ? "baseline" : "experiment") << ','
+          << rays << ',' << width << ',' << height << ',' << stats.runs << ',' << warmups << ','
           << stats.mean_s << ',' << stats.stddev_s << ','
-            << stats.min_s << ',' << stats.max_s << ','
-                    << summary.metadata.parallelism_units << ','
-                    << csv_escape(summary.metadata.parallelism_unit) << ','
-                    << speedup << ',' << efficiency << ',' << improvement_percent;
-                write_metadata_values(f, summary.metadata, "comparison");
-                f << '\n';
+          << stats.min_s << ',' << stats.max_s << ','
+          << speedup << ',' << efficiency << ',' << improvement_percent;
+        write_metadata_values(f, summary.metadata, "comparison");
+        f << '\n';
     }
 }
 
-static std::unique_ptr<IRenderer> create_renderer(const std::string& model) {
+static std::unique_ptr<IRenderer> create_renderer(
+    const std::string& model,
+    std::size_t fpga_ray_lanes) {
     if (model == "sequential")
         return std::make_unique<SequentialRenderer>();
     if (model == "simd")
         return std::make_unique<SimdRenderer>();
     if (model == "fpga")
-        return std::make_unique<FpgaRenderer>();
+        return std::make_unique<FpgaRenderer>(
+            std::string{}, std::chrono::seconds(30), fpga_ray_lanes);
 #ifdef DLP_ENABLE_CUDA
     if (model == "cuda")
         return std::make_unique<CudaRenderer>();
@@ -397,6 +401,8 @@ int main(int argc, char* argv[]) {
         bool        output_specified = false;
         bool        save_image  = false;
         bool        include_fpga = false;
+        int         fpga_ray_lanes = 2;
+        bool        fpga_ray_lanes_specified = false;
 
         for (int i = 1; i < argc; ++i) {
             const std::string arg = argv[i];
@@ -413,6 +419,7 @@ int main(int argc, char* argv[]) {
                     "fpga, or all (default sequential)\n"
                     "  --runs   N    measured repetitions (default 10)\n"
                     "  --warmup N    discarded warmup runs (default 1)\n"
+                    "  --fpga-lanes N expected FPGA lanes (2 or 4; must match loaded SOF)\n"
                     "  --output PATH CSV path (or output directory with --model all)\n"
                     "  --include-fpga include FPGA in --model all (requires DE1-SoC/JTAG)\n"
                     "  --image  PATH save last rendered frame as PPM\n";
@@ -423,6 +430,9 @@ int main(int argc, char* argv[]) {
                 img_height = parse_positive_int(argv[++i], "--height");
             } else if (arg == "--model" && i + 1 < argc) {
                 model = argv[++i];
+            } else if (arg == "--fpga-lanes" && i + 1 < argc) {
+                fpga_ray_lanes = parse_positive_int(argv[++i], "--fpga-lanes");
+                fpga_ray_lanes_specified = true;
             } else if (arg == "--runs"   && i + 1 < argc) {
                 runs   = parse_positive_int(argv[++i], "--runs");
             } else if (arg == "--warmup" && i + 1 < argc) {
@@ -467,6 +477,12 @@ int main(int argc, char* argv[]) {
             throw std::invalid_argument("--model must be sequential, simd, fpga, or all");
         if (include_fpga && model != "all")
             throw std::invalid_argument("--include-fpga requires --model all");
+        if (fpga_ray_lanes != 2 && fpga_ray_lanes != 4)
+            throw std::invalid_argument("--fpga-lanes must be 2 or 4");
+        if (fpga_ray_lanes_specified &&
+            model != "fpga" && !(model == "all" && include_fpga))
+            throw std::invalid_argument(
+                "--fpga-lanes requires --model fpga or --model all --include-fpga");
 
         std::time_t now = std::time(nullptr);
         std::tm* tm_now = std::localtime(&now);
@@ -482,7 +498,8 @@ int main(int argc, char* argv[]) {
         std::vector<ModelRunSummary> model_summaries;
 
         for (const std::string& current_model : models) {
-            std::unique_ptr<IRenderer> renderer = create_renderer(current_model);
+            std::unique_ptr<IRenderer> renderer =
+                create_renderer(current_model, static_cast<std::size_t>(fpga_ray_lanes));
             renderer->set_camera_pos(constants::CAMERA_ORIGIN);
 
             for (int w = 0; w < warmup; ++w)
